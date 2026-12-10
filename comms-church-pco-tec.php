@@ -3,7 +3,7 @@
  * Plugin Name: Comms.Church — PCO Events → The Events Calendar
  * Plugin URI:  https://comms.church
  * Description: Syncs Planning Center Events (and optional Registrations signup links) into The Events Calendar. Automatic scheduled sync + manual trigger. API credentials stored securely server-side.
- * Version:     1.4.2
+ * Version:     1.4.3
  * Author:      Comms.Church
  * Author URI:  https://comms.church
  * License:     GPL-2.0+
@@ -14,7 +14,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-define( 'CCTEC_VERSION',     '1.4.2' );
+define( 'CCTEC_VERSION',     '1.4.3' );
 define( 'CCTEC_PLUGIN_DIR',  plugin_dir_path( __FILE__ ) );
 define( 'CCTEC_PLUGIN_URL',  plugin_dir_url( __FILE__ ) );
 define( 'CCTEC_PLUGIN_FILE', __FILE__ );
@@ -44,6 +44,8 @@ class CCTEC {
         new CCTEC_Sync();
         new CCTEC_Shortcodes();
 
+        add_action( 'init', [ __CLASS__, 'ensure_scheduled' ] );
+
         if ( is_admin() ) {
             new CCTEC_Updater( CCTEC_PLUGIN_FILE, CCTEC_VERSION );
         }
@@ -57,10 +59,7 @@ class CCTEC {
             add_filter( 'cron_schedules', [ __CLASS__, 'add_cron_interval' ] );
         }
 
-        $freq = get_option( 'cctec_sync_frequency', 'hourly' );
-        if ( ! wp_next_scheduled( 'cctec_scheduled_sync' ) ) {
-            wp_schedule_event( time(), $freq, 'cctec_scheduled_sync' );
-        }
+        self::ensure_scheduled();
 
         // Seed defaults — add_option() is a no-op if the key already exists,
         // so this is safe to call on upgrades as well as fresh installs.
@@ -79,6 +78,19 @@ class CCTEC {
         foreach ( $defaults as $key => $value ) {
             add_option( $key, $value );
         }
+    }
+
+    /**
+     * Put the scheduled sync back if it has gone missing. Runs on every load, not
+     * just activation: a site that loses its cron entry while the plugin is active
+     * would otherwise never sync again.
+     */
+    public static function ensure_scheduled(): void {
+        if ( wp_next_scheduled( 'cctec_scheduled_sync' ) ) return;
+
+        $freq = get_option( 'cctec_sync_frequency', 'hourly' );
+        if ( ! isset( wp_get_schedules()[ $freq ] ) ) $freq = 'hourly';
+        wp_schedule_event( time(), $freq, 'cctec_scheduled_sync' );
     }
 
     public static function deactivate(): void {

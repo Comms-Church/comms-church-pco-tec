@@ -36,7 +36,7 @@
     },
     {
       "step": "runPHP",
-      "code": "<?php require_once \"/wordpress/wp-load.php\"; if ( ! class_exists( \"CCTEC_Sync\" ) ) { throw new Exception( \"comms-church-pco-tec did not boot — cannot run the sync fixture.\" ); } update_option( \"smoke_pco_mock\", [ \"status\" => 401, \"name\" => \"\" ] ); ( new CCTEC_Sync() )->run(); delete_option( \"smoke_pco_mock\" ); delete_option( \"cctec_app_id\" ); delete_option( \"cctec_secret\" );"
+      "code": "<?php require_once \"/wordpress/wp-load.php\"; if ( ! class_exists( \"CCTEC_Sync\" ) ) { throw new Exception( \"comms-church-pco-tec did not boot — cannot run the sync fixture.\" ); } update_option( \"smoke_pco_mock\", [ \"status\" => 401, \"name\" => \"\" ] ); ( new CCTEC_Sync() )->run(); delete_option( \"smoke_pco_mock\" ); delete_option( \"cctec_app_id\" ); delete_option( \"cctec_secret\" ); wp_clear_scheduled_hook( \"cctec_scheduled_sync\" );"
     }
   ]
 }

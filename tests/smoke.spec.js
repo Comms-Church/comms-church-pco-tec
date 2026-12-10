@@ -103,6 +103,14 @@ test.describe('Admin pages', () => {
     expect(body).toContain('PCO Events Sync');
   });
 
+  // The blueprint's last step deletes the scheduled sync, as happened to a live
+  // site: the plugin was still active, so activation never ran to recreate it.
+  test('a scheduled sync that went missing is put back', async ({ page }) => {
+    await page.goto('/wp-admin/options-general.php?page=cctec-settings');
+    await expect(page.locator('.cctec-status-bar')).toContainText('Next sync:');
+    await expect(page.locator('.cctec-status-bar')).not.toContainText('Not scheduled');
+  });
+
   test('settings page warns when the site timezone is a UTC offset, not a city', async ({ page }) => {
     const settings = '/wp-admin/options-general.php?page=cctec-settings';
     async function setTimezone(value) {
