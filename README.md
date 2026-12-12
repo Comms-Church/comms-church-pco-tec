@@ -60,9 +60,18 @@ In **Settings → PCO Events Sync**, click **Connect to Planning Center** and si
 | Sync Frequency | Hourly | WP-Cron schedule: hourly, every 6h, twice daily, daily |
 | Conflict Strategy | PCO wins | When a WP-edited event changes in PCO: overwrite or skip |
 | Delete Removed Events | On | Trash TEC posts whose PCO instance disappears from the feed |
+| Hidden Events | Off | Also publish events that aren't listed in Church Center. Off: only events listed on the Church Center calendar are synced, and any already on the site are trashed when they stop being listed (even with Delete Removed Events off) |
 | Past Days to Sync | 0 | Pull events this many days into the past (0 = future only) |
 | Pull Registrations | Off | Match events to PCO Signups by name; attach URL + pricing |
 | API Cache TTL | 300s | How long raw PCO API pages are cached between syncs |
+
+## What reaches the public website
+
+Synced events are public posts, so the plugin publishes only what the church already shows publicly in Church Center:
+
+- **Calendar:** only events listed on the Church Center calendar. Events set to "Not available on Church Center" (staff meetings, private events) or "Direct link only" are skipped, unless the church turns on **Hidden Events**. If Planning Center ever stops saying which events are listed, the sync stops and changes nothing rather than guessing.
+- **Registrations:** Planning Center's API doesn't say which signups are hidden from Church Center, so "Registrations" mode and "Pull Registrations" use every signup that isn't archived. Archive signups that shouldn't be public, or use Calendar mode.
+- No people, attendee or contact details are read.
 
 ## Post Meta Written to TEC Events
 

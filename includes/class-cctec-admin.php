@@ -55,6 +55,7 @@ class CCTEC_Admin {
         register_setting( self::OPTION_GROUP, 'cctec_sync_frequency',   [ 'sanitize_callback' => [ $this, 'sanitize_frequency' ] ] );
         register_setting( self::OPTION_GROUP, 'cctec_conflict_strategy',[ 'sanitize_callback' => [ $this, 'sanitize_strategy' ] ] );
         register_setting( self::OPTION_GROUP, 'cctec_delete_removed',   [ 'sanitize_callback' => 'sanitize_text_field' ] );
+        register_setting( self::OPTION_GROUP, 'cctec_include_hidden',   [ 'sanitize_callback' => fn( $v ) => '1' === $v ? '1' : '0' ] );
         register_setting( self::OPTION_GROUP, 'cctec_sync_lookback_days', [
             'sanitize_callback' => function( $v ) { return max( 0, intval( $v ) ); },
         ] );
@@ -280,6 +281,16 @@ class CCTEC_Admin {
                                     <input type="checkbox" id="cctec_delete_removed" name="cctec_delete_removed" value="1" <?php checked( get_option( 'cctec_delete_removed', '1' ), '1' ); ?>>
                                     <?php esc_html_e( 'Trash TEC events when they are removed from PCO', 'comms-church-pco-tec' ); ?>
                                 </label>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th><label for="cctec_include_hidden"><?php esc_html_e( 'Hidden Events', 'comms-church-pco-tec' ); ?></label></th>
+                            <td>
+                                <label>
+                                    <input type="checkbox" id="cctec_include_hidden" name="cctec_include_hidden" value="1" <?php checked( get_option( 'cctec_include_hidden', '0' ), '1' ); ?>>
+                                    <?php esc_html_e( 'Also publish events that aren\'t listed in Church Center', 'comms-church-pco-tec' ); ?>
+                                </label>
+                                <p class="description"><?php esc_html_e( 'Off: only events listed on your Church Center calendar come to your website, so staff meetings, private events and direct-link-only events stay private. Turn this on only if everything on your Planning Center calendar is fine to show publicly.', 'comms-church-pco-tec' ); ?></p>
                             </td>
                         </tr>
                         <tr>

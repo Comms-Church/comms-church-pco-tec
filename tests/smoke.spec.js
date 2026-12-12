@@ -81,6 +81,22 @@ test.describe('PCO sync (mocked Planning Center)', () => {
     expect(workday.website).toBe('https://smoke.churchcenter.com/registrations/events/777');
   });
 
+  test('events not listed in Church Center never reach the public site', async ({ request }) => {
+    const titles = await eventTitles(request);
+    expect(titles).toContain('Church Workday');
+    expect(titles).not.toContain('Staff Meeting');
+    expect(titles).not.toContain('Volunteer Thank-You Dinner');
+  });
+
+  test("stops, and removes nothing, when Planning Center doesn't say what's listed", async ({ page, request }) => {
+    const titles = await eventTitles(request);
+    expect(titles).toContain('Church Workday');
+    expect(titles).toContain('Leadership Prayer Breakfast');
+
+    await page.goto('/wp-admin/options-general.php?page=cctec-settings');
+    await expect(page.locator('#cctec-log')).toContainText("didn't say which events are listed in Church Center");
+  });
+
   test('a PCO API error is logged and does not trash synced events', async ({ page, request }) => {
     const titles = await eventTitles(request);
     expect(titles).toContain('Church Workday');
@@ -328,6 +344,34 @@ test.describe.serial('Connect to Planning Center', () => {
     await disconnect(page);
     await page.goto(`${SETTINGS}&smoke_no_oauth=1`);
     await expect(page.locator('#cctec_app_id')).toHaveValue('');
+  });
+
+  test('publishes hidden events only when the church opts in, and takes them down again', async ({ page, request }) => {
+    const titles = async () => ((await (await request.get('/wp-json/tribe/events/v1/events?per_page=50')).json()).events || []).map((e) => e.title);
+    const setHidden = async (on) => {
+      await page.goto(SETTINGS);
+      await page.locator('#cctec_include_hidden').evaluate((box, value) => { box.checked = value; }, on);
+      await page.locator('#submit').evaluate((btn) => btn.form.requestSubmit(btn));
+      await expect(page.locator('#setting-error-settings_updated')).toBeVisible();
+    };
+
+    await connect(page, 'good');
+    await syncNow(page);
+    expect(await titles()).not.toContain('Staff Meeting');
+
+    await setHidden(true);
+    await syncNow(page);
+    expect(await titles()).toEqual(expect.arrayContaining(['Staff Meeting', 'Volunteer Thank-You Dinner', 'Church Workday']));
+
+    await setHidden(false);
+    await syncNow(page);
+    const after = await titles();
+    expect(after).not.toContain('Staff Meeting');
+    expect(after).not.toContain('Volunteer Thank-You Dinner');
+    expect(after).toContain('Church Workday');
+    await expect(page.locator('#cctec-log')).toContainText('not listed in Church Center');
+
+    await disconnect(page);
   });
 
   for (const [kind, label] of [['expired', 'has expired'], ['cutoff', 'was ended early']]) {

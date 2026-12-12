@@ -163,6 +163,32 @@ class CCTEC_Sync {
             $by_event[ $eid ][] = $instance;
         }
 
+        // Only what the church lists in Church Center comes to the public website,
+        // unless it opted in to everything. Staff meetings, private events and
+        // direct-link-only events stay private.
+        $hidden_ids = [];
+        if ( get_option( 'cctec_include_hidden', '0' ) !== '1' ) {
+            $known = false;
+            foreach ( $by_event as $eid => $event_instances ) {
+                $event = $this->event_attributes( $event_instances[0] );
+                if ( array_key_exists( 'visible_in_church_center', $event ) ) $known = true;
+                $listed = true === ( $event['visible_in_church_center'] ?? null ) && true !== ( $event['link_only'] ?? false );
+                if ( ! $listed ) {
+                    foreach ( $event_instances as $instance ) $hidden_ids[] = (string) ( $instance['id'] ?? '' );
+                    unset( $by_event[ $eid ] );
+                }
+            }
+            // If Planning Center stops saying what's listed, stop rather than remove every event.
+            if ( $hidden_ids && ! $known ) {
+                $this->log( 'error', 'Sync stopped — Planning Center didn\'t say which events are listed in Church Center. Nothing was changed.' );
+                $stats['errors']++;
+                return;
+            }
+            if ( $hidden_ids ) {
+                $stats['deleted'] += $this->trash_hidden( $hidden_ids );
+            }
+        }
+
         $synced_ids = [];
         foreach ( $by_event as $event_instances ) {
             $is_recurring = count( $event_instances ) > 1;
@@ -524,6 +550,36 @@ class CCTEC_Sync {
      * Only touches posts that have the meta key (i.e. created by this plugin).
      * Excludes already-trashed posts to avoid double-counting.
      */
+    /**
+     * The parent Event's attributes for an instance: from the included data, or one API call.
+     */
+    private function event_attributes( array $instance ): array {
+        $event_id = $instance['relationships']['event']['data']['id'] ?? '';
+        $event    = $instance['_included']['Event'][ $event_id ] ?? null;
+        if ( ! $event && $event_id ) {
+            $body  = $this->api->get_event( $event_id );
+            $event = is_wp_error( $body ) ? null : ( $body['data'] ?? null );
+        }
+        return $event['attributes'] ?? [];
+    }
+
+    /**
+     * Trash events already on the site that Planning Center no longer lists in Church
+     * Center. Runs even when "Delete Removed Events" is off: hiding is the church's choice.
+     */
+    private function trash_hidden( array $hidden_ids ): int {
+        $trashed = 0;
+        foreach ( array_unique( array_filter( $hidden_ids ) ) as $instance_id ) {
+            $post_id = $this->find_post_by_meta( '_pco_instance_id', $instance_id );
+            if ( $post_id && 'trash' !== get_post_status( $post_id ) ) {
+                wp_trash_post( $post_id );
+                $this->log( 'info', "Trashed post {$post_id}: not listed in Church Center." );
+                $trashed++;
+            }
+        }
+        return $trashed;
+    }
+
     private function delete_stale( array $live_ids, string $meta_key ): int {
         $all = get_posts( [
             'post_type'     => self::TEC_CPT,
