@@ -72,7 +72,8 @@ setup('warm up The Events Calendar', async ({ browser, request }) => {
   // finish. The mocked-sync fixture ends with a failing sync, then deletes its
   // fake credentials — wait for both, or tests (and screenshots) race it.
   await waitFor(async () => {
-    await page.goto('/wp-admin/options-general.php?page=cctec-settings');
+    // The credential fields are only always there with Connect switched off.
+    await page.goto('/wp-admin/options-general.php?page=cctec-settings&smoke_no_oauth=1');
     const log = await page.locator('#cctec-log').innerText();
     return log.includes('Failed to fetch event instances')
       && (await page.locator('#cctec_app_id').inputValue()) === '';

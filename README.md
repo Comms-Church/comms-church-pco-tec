@@ -30,14 +30,28 @@ This plugin is free so churches can spend less on their websites. If you use it 
 
 1. Download the latest `comms-church-pco-tec.zip` from [Releases](https://github.com/Comms-Church/comms-church-pco-tec/releases).
 2. In WordPress: **Plugins → Add New → Upload Plugin → Install → Activate**.
-3. Go to **Settings → PCO Events Sync** and enter your Planning Center API credentials.
+3. Go to **Settings → PCO Events Sync** and click **Connect to Planning Center**.
 4. Click **Sync Now** to run the first sync manually.
 
 After the first install, the plugin checks GitHub for new releases automatically.
 
 ## API Credentials
 
-Create a Personal Access Token at [api.planningcenteronline.com/oauth/applications](https://api.planningcenteronline.com/oauth/applications). Both the Calendar and Registrations modules use the same App ID / Secret pair. Required scopes: **Calendar** (read), **Registrations** (read, only if "Pull Registrations" is enabled).
+New sites connect with the button (below). Older sites may still use a Personal Access Token: create one at [api.planningcenteronline.com/oauth/applications](https://api.planningcenteronline.com/oauth/applications). Both the Calendar and Registrations modules use the same App ID / Secret pair. Required scopes: **Calendar** (read), **Registrations** (read, only if "Pull Registrations" is enabled).
+
+## Connecting to Planning Center
+
+In **Settings → PCO Events Sync**, click **Connect to Planning Center** and sign in as someone who can see the church's Calendar (and Registrations, if "Pull Registrations" is on) in Planning Center. Planning Center hands the approval to `https://comms.church/pco-connect/`, which shows the church's website address and sends it back when they click Connect.
+
+- The connection uses that person's access. If they leave or lose access, a warning shows across wp-admin until someone reconnects. Nothing on the public site breaks; it shows the last good data or nothing.
+- Access renews on its own. Tokens are stored encrypted (key from the site's `AUTH_KEY` salt) and never leave the site. There's no app secret: the Comms.Church app is a public OAuth app using PKCE.
+- Each plugin connects on its own; connecting one doesn't affect another.
+- Sites already using a Personal Access Token keep working, and the token fields stay until they connect. Connecting removes the token. New sites only see the button.
+- Disconnect cancels the access at Planning Center too. Deleting the plugin removes the stored connection.
+- For testing, `CCTEC_OAUTH_CLIENT_ID` and `CCTEC_OAUTH_REDIRECT_URI` can be set in `wp-config.php`. An empty client ID hides the button.
+- Code: `includes/class-cctec-oauth.php`. PCO Registrations, PCO Groups and Church Links share a newer copy of the same class (`shared/pco-oauth/` in the suite folder); keep fixes in step.
+
+- **Wrong church guard.** Events Sync deletes events that disappear from Planning Center, so it won't connect to a different church than the one its events came from: that would trash them all on the next sync.
 
 ## Settings Reference
 

@@ -135,7 +135,11 @@ class CCTEC_Admin {
         if ( ! $notice ) return;
         delete_transient( 'cctec_admin_notice' );
         $class = $notice['type'] === 'success' ? 'notice-success' : 'notice-warning';
-        echo '<div class="notice ' . esc_attr( $class ) . ' is-dismissible"><p>' . esc_html( $notice['msg'] ) . '</p></div>';
+        echo '<div class="notice ' . esc_attr( $class ) . ' is-dismissible"><p>' . esc_html( $notice['msg'] ) . '</p>';
+        if ( ! empty( $notice['button'] ) ) {
+            echo '<p><a class="button" href="' . esc_url( $notice['button']['url'] ) . '">' . esc_html( $notice['button']['label'] ) . '</a></p>';
+        }
+        echo '</div>';
     }
 
     // ── Assets ────────────────────────────────────────────────────────────────
@@ -152,6 +156,10 @@ class CCTEC_Admin {
         if ( ! current_user_can( 'manage_options' ) ) return;
 
         $api          = new CCTEC_API();
+        $oauth        = CCTEC_OAuth::status();
+        $can_connect  = CCTEC_OAuth::client_id() !== '';
+        // Pasted tokens: the only way in until Connect is available, then just for sites still on one.
+        $show_token   = $oauth === 'none' && ( ! $can_connect || $api->is_configured() );
         $last_sync    = get_option( 'cctec_last_sync', __( 'Never', 'comms-church-pco-tec' ) );
         $next_ts      = wp_next_scheduled( 'cctec_scheduled_sync' );
         $next_sync    = $next_ts ? get_date_from_gmt( gmdate( 'Y-m-d H:i:s', $next_ts ), get_option( 'date_format' ) . ' ' . get_option( 'time_format' ) ) : __( 'Not scheduled', 'comms-church-pco-tec' );
@@ -177,8 +185,10 @@ class CCTEC_Admin {
             <div class="cctec-status-bar">
                 <span><?php echo esc_html__( 'Last sync:', 'comms-church-pco-tec' ) . ' ' . esc_html( $last_sync ); ?></span>
                 <span><?php echo esc_html__( 'Next sync:', 'comms-church-pco-tec' ) . ' ' . esc_html( $next_sync ); ?></span>
-                <span class="cctec-api-status <?php echo $api->is_configured() ? 'ok' : 'err'; ?>">
-                    <?php echo $api->is_configured()
+                <span class="cctec-api-status <?php echo $api->is_configured() && $oauth !== 'lost' ? 'ok' : 'err'; ?>">
+                    <?php if ( $oauth === 'lost' ) esc_html_e( 'Planning Center disconnected', 'comms-church-pco-tec' );
+                    elseif ( $oauth === 'connected' ) esc_html_e( 'Planning Center connected', 'comms-church-pco-tec' );
+                    else echo $api->is_configured()
                         ? esc_html__( 'API configured', 'comms-church-pco-tec' )
                         : esc_html__( 'API not configured', 'comms-church-pco-tec' ); ?>
                 </span>
@@ -187,7 +197,32 @@ class CCTEC_Admin {
             <form method="post" action="options.php">
                 <?php settings_fields( self::OPTION_GROUP ); ?>
 
-                <?php /* ── 1. API Credentials ── */ ?>
+                <?php /* ── 1. Planning Center connection ── */ ?>
+                <?php if ( $can_connect || $oauth !== 'none' ) : $who = CCTEC_OAuth::identity(); ?>
+                <div class="cctec-card cctec-connection">
+                    <h2><?php esc_html_e( 'Planning Center', 'comms-church-pco-tec' ); ?></h2>
+                    <?php if ( $oauth === 'connected' ) : ?>
+                        <p><?php
+                        if ( $who['org'] && $who['name'] ) {
+                            /* translators: 1: church name, 2: person's name */
+                            printf( esc_html__( 'Connected to %1$s by %2$s.', 'comms-church-pco-tec' ), '<strong>' . esc_html( $who['org'] ) . '</strong>', esc_html( $who['name'] ) );
+                        } else {
+                            esc_html_e( 'Connected.', 'comms-church-pco-tec' );
+                        }
+                        ?></p>
+                        <p class="description"><?php esc_html_e( 'Syncing uses this person\'s access. If they leave or lose access in Planning Center, someone else will need to connect.', 'comms-church-pco-tec' ); ?></p>
+                        <p><a class="button" href="<?php echo esc_url( CCTEC_OAuth::action_url( 'disconnect' ) ); ?>"><?php esc_html_e( 'Disconnect', 'comms-church-pco-tec' ); ?></a></p>
+                    <?php else : ?>
+                        <p><?php $show_token
+                            ? esc_html_e( 'This site still uses the Personal Access Token below. Planning Center now asks plugins to connect this way instead. Connecting replaces and removes the token.', 'comms-church-pco-tec' )
+                            : esc_html_e( 'Sign in as someone who can see your church\'s Registrations, and Calendar if you sync calendar events.', 'comms-church-pco-tec' ); ?></p>
+                        <p><a class="button button-primary" href="<?php echo esc_url( CCTEC_OAuth::action_url( 'start' ) ); ?>"><?php
+                            $oauth === 'lost' ? esc_html_e( 'Reconnect to Planning Center', 'comms-church-pco-tec' ) : esc_html_e( 'Connect to Planning Center', 'comms-church-pco-tec' ); ?></a></p>
+                    <?php endif; ?>
+                </div>
+                <?php endif; ?>
+
+                <?php if ( $show_token ) : ?>
                 <div class="cctec-card">
                     <h2><?php esc_html_e( 'API Credentials', 'comms-church-pco-tec' ); ?></h2>
                     <p><?php printf(
@@ -206,6 +241,7 @@ class CCTEC_Admin {
                         </tr>
                     </table>
                 </div>
+                <?php endif; ?>
 
                 <?php /* ── 2. Sync Settings ── */ ?>
                 <div class="cctec-card">

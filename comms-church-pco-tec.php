@@ -19,6 +19,11 @@ define( 'CCTEC_PLUGIN_DIR',  plugin_dir_path( __FILE__ ) );
 define( 'CCTEC_PLUGIN_URL',  plugin_dir_url( __FILE__ ) );
 define( 'CCTEC_PLUGIN_FILE', __FILE__ );
 
+// The Comms.Church app at Planning Center. The ID isn't a secret. Both can be set in
+// wp-config.php for testing; an empty ID hides "Connect to Planning Center".
+if ( ! defined( 'CCTEC_OAUTH_CLIENT_ID' ) )    define( 'CCTEC_OAUTH_CLIENT_ID', '28de647b8922b3b0bc671c0935ffbe8c7e6c78a46bf2b686bfb30f4aadd91733' );
+if ( ! defined( 'CCTEC_OAUTH_REDIRECT_URI' ) ) define( 'CCTEC_OAUTH_REDIRECT_URI', 'https://comms.church/pco-connect/' );
+
 add_action( 'plugins_loaded', [ 'CCTEC', 'boot' ], 5 );
 
 class CCTEC {
@@ -29,6 +34,7 @@ class CCTEC {
             return;
         }
 
+        require_once CCTEC_PLUGIN_DIR . 'includes/class-cctec-oauth.php';
         require_once CCTEC_PLUGIN_DIR . 'includes/class-cctec-api.php';
         require_once CCTEC_PLUGIN_DIR . 'includes/class-cctec-cache.php';
         require_once CCTEC_PLUGIN_DIR . 'includes/class-cctec-images.php';
@@ -40,6 +46,7 @@ class CCTEC {
             require_once CCTEC_PLUGIN_DIR . 'includes/class-cctec-updater.php';
         }
 
+        new CCTEC_OAuth();
         new CCTEC_Admin();
         new CCTEC_Sync();
         new CCTEC_Shortcodes();

@@ -6,8 +6,8 @@
  *   • Calendar v2  — events, event instances, resource bookings, locations
  *   • Registrations v2 — signups matched to calendar events (optional)
  *
- * Both APIs share the same App ID / Secret credential pair. A single instance
- * is shared across the plugin via CCTEC_Sync.
+ * Both APIs share one login: the "Connect to Planning Center" connection
+ * (CCTEC_OAuth), or an older site's App ID / Secret pair until it connects.
  */
 if ( ! defined( 'ABSPATH' ) ) exit;
 
@@ -18,8 +18,11 @@ class CCTEC_API {
 
     private string $app_id;
     private string $secret;
+    private string $bearer;
 
-    public function __construct() {
+    /** @param string $bearer  Use this access token instead of the site's own login. */
+    public function __construct( string $bearer = '' ) {
+        $this->bearer = $bearer;
         $this->app_id = (string) get_option( 'cctec_app_id', '' );
         $this->secret = (string) get_option( 'cctec_secret', '' );
     }
@@ -27,7 +30,45 @@ class CCTEC_API {
     // ── Credential helpers ────────────────────────────────────────────────────
 
     public function is_configured(): bool {
-        return $this->app_id !== '' && $this->secret !== '';
+        return CCTEC_OAuth::status() !== 'none' || ( $this->app_id !== '' && $this->secret !== '' );
+    }
+
+    /** @return string|WP_Error  The Authorization header. */
+    private function authorization( bool $renew = false ) {
+        if ( $this->bearer !== '' ) return 'Bearer ' . $this->bearer;
+        if ( CCTEC_OAuth::status() === 'none' ) return 'Basic ' . base64_encode( $this->app_id . ':' . $this->secret );
+        $token = CCTEC_OAuth::access_token( $renew );
+        return is_wp_error( $token ) ? $token : 'Bearer ' . $token;
+    }
+
+    /**
+     * Can this login read what the site is set to sync?
+     *
+     * @return true|WP_Error
+     */
+    public function check_access() {
+        $result = get_option( 'cctec_sync_source', 'registrations_only' ) === 'registrations_only'
+            ? $this->get( self::REGISTRATIONS_BASE, '/signups', [ 'per_page' => 1 ] )
+            : $this->get( self::CALENDAR_BASE, '/event_instances', [ 'per_page' => 1 ] );
+        return is_wp_error( $result ) ? $result : true;
+    }
+
+    /**
+     * Whose Planning Center account this login opens.
+     *
+     * @return array{id:string,name:string}|WP_Error
+     */
+    public function church() {
+        $registrations = get_option( 'cctec_sync_source', 'registrations_only' ) === 'registrations_only';
+        $result        = $this->get( $registrations ? self::REGISTRATIONS_BASE : self::CALENDAR_BASE, '' );
+        if ( is_wp_error( $result ) ) return $result;
+        if ( empty( $result['data']['id'] ) ) {
+            return new WP_Error( 'cctec_no_church', __( 'Planning Center didn\'t say which church this is. Please try again.', 'comms-church-pco-tec' ) );
+        }
+        return [
+            'id'   => (string) $result['data']['id'],
+            'name' => sanitize_text_field( $result['data']['attributes']['name'] ?? '' ) ?: __( 'your church', 'comms-church-pco-tec' ),
+        ];
     }
 
     // ── Low-level request ─────────────────────────────────────────────────────
@@ -35,18 +76,21 @@ class CCTEC_API {
     /**
      * Authenticated GET against any PCO API base URL.
      */
-    private function get( string $base, string $endpoint, array $params = [] ) {
-        if ( ! $this->is_configured() ) {
+    private function get( string $base, string $endpoint, array $params = [], bool $renewed = false ) {
+        if ( $this->bearer === '' && ! $this->is_configured() ) {
             return new WP_Error(
                 'cctec_not_configured',
                 __( 'Planning Center API credentials are not configured.', 'comms-church-pco-tec' )
             );
         }
 
+        $auth = $this->authorization( $renewed );
+        if ( is_wp_error( $auth ) ) return $auth;
+
         $url      = add_query_arg( $params, $base . $endpoint );
         $response = wp_remote_get( $url, [
             'headers' => [
-                'Authorization' => 'Basic ' . base64_encode( $this->app_id . ':' . $this->secret ),
+                'Authorization' => $auth,
                 'Content-Type'  => 'application/json',
                 'Accept'        => 'application/json',
             ],
@@ -62,6 +106,18 @@ class CCTEC_API {
             $msg = $body['errors'][0]['detail']
                 ?? $body['errors'][0]['title']
                 ?? __( 'Unknown PCO API error.', 'comms-church-pco-tec' );
+
+            // Planning Center's code for "this person can't open that product".
+            if ( str_contains( $msg, 'TRASH_PANDA' ) ) {
+                $msg = sprintf(
+                    /* translators: %s: Planning Center product, "Calendar" or "Registrations" */
+                    __( 'The Planning Center account used here doesn\'t have access to %s. Give it access in Planning Center, or connect as someone who has it. (TRASH_PANDA)', 'comms-church-pco-tec' ),
+                    $base === self::CALENDAR_BASE ? 'Calendar' : 'Registrations'
+                );
+            } elseif ( $code === 401 && ! $renewed && $this->bearer === '' && CCTEC_OAuth::status() === 'connected' ) {
+                // Planning Center can end a token early; a new one may still work.
+                return $this->get( $base, $endpoint, $params, true );
+            }
             return new WP_Error( 'cctec_api_error', $msg, [ 'status' => $code ] );
         }
 

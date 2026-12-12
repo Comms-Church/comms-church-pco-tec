@@ -155,3 +155,215 @@ test.describe('Admin pages', () => {
     expect(body).toContain('The Events Calendar');
   });
 });
+
+// Planning Center's sign-in is faked by mu-plugins/smoke-oauth.php. Each test
+// stands in for Planning Center and the comms.church relay: it reads where the
+// plugin sends the admin, then comes back the way the relay would.
+test.describe.serial('Connect to Planning Center', () => {
+  const SETTINGS = '/wp-admin/options-general.php?page=cctec-settings';
+  const card = (page) => page.locator('.cctec-connection');
+  // Pressed directly: in the test browser these never count as "stable" for a
+  // click (same as Save Changes above), though the page itself runs smoothly.
+  const press = (locator) => locator.evaluate((el) => el.click());
+  const lastLog = (page) => page.locator('.cctec-log-table tbody tr').first();
+
+  async function startConnecting(page) {
+    await page.goto(SETTINGS);
+    return follow(page, page.getByRole('link', { name: /^(Connect|Reconnect) to Planning Center$/ }));
+  }
+
+  async function follow(page, link) {
+    const href = await link.getAttribute('href');
+    const res = await page.request.get(href, { maxRedirects: 0 });
+    expect(res.status()).toBe(302);
+    const sentTo = new URL(res.headers().location);
+    const state = JSON.parse(Buffer.from(sentTo.searchParams.get('state'), 'base64url').toString());
+    return { sentTo, state };
+  }
+
+  async function comeBack(page, state, params) {
+    const back = new URL(state.r);
+    for (const [k, v] of Object.entries({ n: state.n, ...params })) back.searchParams.set(k, v);
+    await page.goto(back.href);
+    await expect(page.locator('#wpwrap')).toBeVisible();
+    await expectClean(page);
+  }
+
+  async function connect(page, kind, extra = {}) {
+    const { sentTo, state } = await startConnecting(page);
+    await comeBack(page, state, { code: `${kind}.${sentTo.searchParams.get('code_challenge')}`, ...extra });
+  }
+
+  // From the "wrong church" notice: agree to switch, then come back as `kind`.
+  async function switchTo(page, kind) {
+    const { sentTo, state } = await follow(page, page.getByRole('link', { name: /^Switch this site to / }));
+    await comeBack(page, state, { code: `${kind}.${sentTo.searchParams.get('code_challenge')}` });
+  }
+
+  async function disconnect(page) {
+    await page.goto(SETTINGS);
+    await press(card(page).getByRole('link', { name: 'Disconnect', exact: true }));
+    await expect(card(page)).toContainText('Connect to Planning Center');
+  }
+
+  async function syncNow(page) {
+    await page.goto(SETTINGS);
+    await press(page.getByRole('button', { name: 'Sync Now' }));
+    await expect(page.locator('.notice', { hasText: 'Sync complete' })).toBeVisible({ timeout: 30_000 });
+  }
+
+  test.afterAll(async ({ browser }) => {
+    const context = await browser.newContext({ storageState: 'test-results/.auth/admin.json', baseURL: 'http://127.0.0.1:9402' });
+    const page = await context.newPage();
+    await page.goto(SETTINGS);
+    if (await card(page).getByRole('link', { name: 'Disconnect', exact: true }).count()) await disconnect(page);
+    await context.close();
+  });
+
+  test('stays hidden until the plugin has an app to connect with', async ({ page }) => {
+    await page.goto(`${SETTINGS}&smoke_no_oauth=1`);
+    await expect(page.locator('#cctec_app_id')).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
+  });
+
+  test('sends the admin to Planning Center with nothing secret', async ({ page }) => {
+    const { sentTo, state } = await startConnecting(page);
+    expect(sentTo.origin + sentTo.pathname).toBe('https://api.planningcenteronline.com/oauth/authorize');
+    const q = Object.fromEntries(sentTo.searchParams);
+    expect(q).toMatchObject({
+      client_id: 'smoke-client', response_type: 'code', code_challenge_method: 'S256',
+      redirect_uri: 'https://relay.example/pco-connect/', scope: 'openid registrations calendar',
+    });
+    expect(q.code_challenge).toMatch(/^[\w-]{43}$/);
+    expect(sentTo.href).not.toContain('secret');
+    // The relay refuses anything that isn't shaped exactly like this.
+    expect(state.r).toMatch(/\/wp-admin\/admin-post\.php\?action=cctec_oauth_return$/);
+    expect(state.n).toMatch(/^[\w-]{16,128}$/);
+  });
+
+  test('ignores an approval this admin did not start', async ({ page }) => {
+    const { sentTo, state } = await startConnecting(page);
+    const code = `good.${sentTo.searchParams.get('code_challenge')}`;
+    await comeBack(page, { ...state, n: 'x'.repeat(32) }, { code });
+    await expect(page.locator('.notice-warning', { hasText: 'expired' })).toBeVisible();
+    await expect(card(page)).toContainText('Connect to Planning Center');
+    // It doesn't spoil the real attempt, which then works exactly once.
+    await comeBack(page, state, { code });
+    await expect(card(page)).toContainText('Connected to Smoke Church');
+    await comeBack(page, state, { code });
+    await expect(page.locator('.notice-warning', { hasText: 'expired' })).toBeVisible();
+    await disconnect(page);
+  });
+
+  test('saying no at Planning Center connects nothing', async ({ page }) => {
+    const { state } = await startConnecting(page);
+    await comeBack(page, state, { error: 'denied' });
+    await expect(page.locator('.notice-warning', { hasText: "wasn't connected" })).toBeVisible();
+    await expect(card(page)).toContainText('Connect to Planning Center');
+  });
+
+  test('refuses someone who cannot see the events, and says which product', async ({ page }) => {
+    await connect(page, 'noaccess');
+    await expect(page.locator('.notice-warning', { hasText: 'Not connected' })).toContainText("doesn't have access to Calendar");
+    await expect(card(page)).toContainText('Connect to Planning Center');
+  });
+
+  const wrongChurch = (page) => page.locator('.notice-warning', { hasText: 'Not connected' });
+
+  test("refuses another church, which would trash this church's events", async ({ page }) => {
+    await connect(page, 'church2');
+    await expect(wrongChurch(page)).toContainText("You signed in to Second Church, but this site's events come from Smoke Church");
+    await expect(card(page)).toContainText('Connect to Planning Center');
+
+    // Agreeing to switch to one church doesn't cover a different one.
+    await switchTo(page, 'church3');
+    await expect(wrongChurch(page)).toContainText('You signed in to Third Church');
+    await expect(card(page)).toContainText('Connect to Planning Center');
+  });
+
+  test('can switch churches on purpose, and then belongs to the new one', async ({ page }) => {
+    await connect(page, 'church2');
+    await switchTo(page, 'church2');
+    await expect(card(page)).toContainText('Connected to Second Church');
+    await disconnect(page);
+
+    await connect(page, 'good');
+    await expect(wrongChurch(page)).toContainText("this site's events come from Second Church");
+    await switchTo(page, 'good');
+    await expect(card(page)).toContainText('Connected to Smoke Church');
+    await disconnect(page);
+  });
+
+  test("asks first when it can't tell whose events the site already has", async ({ page }) => {
+    await connect(page, 'good', { smoke_unknown_church: 1 });
+    await expect(wrongChurch(page)).toContainText("couldn't tell which church");
+    await expect(page.getByRole('link', { name: 'Switch this site to Smoke Church' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Yes, connect Smoke Church' })).toBeVisible();
+    await expect(card(page)).toContainText('Connect to Planning Center');
+  });
+
+  test('connects, replaces the pasted token, and syncs', async ({ page }) => {
+    await page.goto(`${SETTINGS}&smoke_no_oauth=1`);
+    await page.locator('#cctec_app_id').fill('old-id');
+    await page.locator('#cctec_secret').fill('old-secret');
+    await page.locator('#submit').evaluate((btn) => btn.form.requestSubmit(btn));
+    await expect(page.locator('#setting-error-settings_updated')).toBeVisible();
+    await page.goto(SETTINGS);
+    await expect(card(page)).toContainText('still uses the Personal Access Token');
+
+    // The token is the only clue to whose events these are.
+    await connect(page, 'church2', { smoke_unknown_church: 1 });
+    await expect(wrongChurch(page)).toContainText("this site's events come from Smoke Church");
+    await expect(card(page)).toContainText('still uses the Personal Access Token');
+
+    await connect(page, 'good', { smoke_unknown_church: 1 });
+    await expect(card(page)).toContainText('Connected to Smoke Church by Pat Smith.');
+    await expect(page.locator('#cctec_app_id')).toHaveCount(0);
+    await page.goto(`${SETTINGS}&smoke_no_oauth=1`);
+    await expect(page.locator('body')).not.toContainText('old-id');
+
+    await syncNow(page);
+    await expect(lastLog(page)).toContainText('errors 0');
+
+    await disconnect(page);
+    await page.goto(`${SETTINGS}&smoke_no_oauth=1`);
+    await expect(page.locator('#cctec_app_id')).toHaveValue('');
+  });
+
+  for (const [kind, label] of [['expired', 'has expired'], ['cutoff', 'was ended early']]) {
+    test(`renews by itself when its access ${label}`, async ({ page }) => {
+      await connect(page, kind);
+      await expect(card(page)).toContainText('Connected to Smoke Church');
+      await syncNow(page);
+      await expect(lastLog(page)).toContainText('errors 0');
+      await expect(card(page)).toContainText('Connected to Smoke Church');
+      await disconnect(page);
+    });
+  }
+
+  test('warns everywhere when it can no longer renew, and keeps the events', async ({ page, request }) => {
+    const before = (await (await request.get('/wp-json/tribe/events/v1/events?per_page=50')).json()).events.length;
+    await connect(page, 'revoked');
+    await syncNow(page);
+    await expect(lastLog(page)).toContainText('errors 1');
+    await expect(page.locator('.cctec-api-status')).toHaveText(/Planning Center disconnected/);
+
+    await page.goto('/wp-admin/index.php');
+    await expect(page.locator('.cctec-oauth-lost')).toContainText('events have stopped syncing');
+    const after = (await (await request.get('/wp-json/tribe/events/v1/events?per_page=50')).json()).events.length;
+    expect(after).toBe(before);
+
+    await connect(page, 'good');
+    await expect(card(page)).toContainText('Connected to Smoke Church');
+    await page.goto('/wp-admin/index.php');
+    await expect(page.locator('.cctec-oauth-lost')).toHaveCount(0);
+  });
+
+  test('the saved connection is encrypted', async ({ page }) => {
+    await page.goto('/wp-admin/options.php');
+    const saved = await page.locator('[name="cctec_oauth"]').inputValue();
+    expect(saved.length).toBeGreaterThan(40);
+    const raw = saved + Buffer.from(saved, 'base64').toString('latin1');
+    expect(raw).not.toMatch(/good|renewable|Smoke Church/);
+  });
+});
