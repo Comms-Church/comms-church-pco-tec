@@ -477,3 +477,11 @@ test.describe.serial('Public signups', () => {
     expect((await run(page, { ids: ['901'], loose: true })).published).toEqual(['Family Camp']);
   });
 });
+
+test.describe('Updates', () => {
+  test('a new version is offered by the check WordPress runs in the background', async ({ request }) => {
+    const check = async (latest) => (await request.get(`/?smoke_update_check=${latest}`)).json();
+    expect(await check('99.0.0')).toEqual({ offered: '99.0.0', package: 'https://example.com/comms-church-pco-tec.zip', current: false });
+    expect(await check('0.0.1')).toEqual({ offered: null, package: null, current: true });
+  });
+});

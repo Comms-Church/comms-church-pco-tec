@@ -40,22 +40,29 @@ class CCTEC_Updater {
 
         $remote = $this->normalize_version( $release['tag_name'] );
 
-        if ( version_compare( $remote, $this->version, '>' ) ) {
+        $item               = new stdClass();
+        $item->slug         = $this->plugin_slug;
+        $item->plugin       = $this->plugin_file;
+        $item->new_version  = $remote;
+        $item->url          = 'https://github.com/' . self::GITHUB_REPO;
+        $item->package      = '';
+        $item->tested       = get_bloginfo( 'version' );
+        $item->icons        = [];
+        $item->banners      = [];
+
+        // The version on disk: during an update, the running code is still the old one.
+        $installed = $transient->checked[ $this->plugin_file ] ?? $this->version;
+
+        if ( version_compare( $remote, $installed, '>' ) ) {
             $zip = $this->get_zip_asset_url( $release );
             if ( ! $zip ) return $transient;
 
-            $item               = new stdClass();
-            $item->slug         = $this->plugin_slug;
-            $item->plugin       = $this->plugin_file;
-            $item->new_version  = $remote;
-            $item->url          = 'https://github.com/' . self::GITHUB_REPO;
-            $item->package      = $zip;
-            $item->tested       = get_bloginfo( 'version' );
-            $item->icons        = [];
-            $item->banners      = [];
-
+            $item->package = $zip;
             $transient->response[ $this->plugin_file ] = $item;
+            unset( $transient->no_update[ $this->plugin_file ] );
         } else {
+            // Listed as current, so WordPress shows its auto-update switch.
+            $transient->no_update[ $this->plugin_file ] = $item;
             unset( $transient->response[ $this->plugin_file ] );
         }
 

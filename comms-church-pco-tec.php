@@ -3,7 +3,7 @@
  * Plugin Name: Comms.Church — PCO Events → The Events Calendar
  * Plugin URI:  https://comms.church
  * Description: Syncs Planning Center Events (and optional Registrations signup links) into The Events Calendar. Automatic scheduled sync + manual trigger. API credentials stored securely server-side.
- * Version:     1.7.0
+ * Version:     1.7.1
  * Author:      Comms.Church
  * Author URI:  https://comms.church
  * License:     GPL-2.0+
@@ -14,7 +14,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-define( 'CCTEC_VERSION',     '1.7.0' );
+define( 'CCTEC_VERSION',     '1.7.1' );
 define( 'CCTEC_PLUGIN_DIR',  plugin_dir_path( __FILE__ ) );
 define( 'CCTEC_PLUGIN_URL',  plugin_dir_url( __FILE__ ) );
 define( 'CCTEC_PLUGIN_FILE', __FILE__ );
@@ -41,10 +41,7 @@ class CCTEC {
         require_once CCTEC_PLUGIN_DIR . 'includes/class-cctec-sync.php';
         require_once CCTEC_PLUGIN_DIR . 'includes/class-cctec-shortcodes.php';
         require_once CCTEC_PLUGIN_DIR . 'includes/class-cctec-admin.php';
-
-        if ( is_admin() ) {
-            require_once CCTEC_PLUGIN_DIR . 'includes/class-cctec-updater.php';
-        }
+        require_once CCTEC_PLUGIN_DIR . 'includes/class-cctec-updater.php';
 
         new CCTEC_OAuth();
         new CCTEC_Admin();
@@ -53,9 +50,8 @@ class CCTEC {
 
         add_action( 'init', [ __CLASS__, 'ensure_scheduled' ] );
 
-        if ( is_admin() ) {
-            new CCTEC_Updater( CCTEC_PLUGIN_FILE, CCTEC_VERSION );
-        }
+        // Always on: WordPress also looks for updates, and installs automatic ones, in the background, outside WP Admin.
+        new CCTEC_Updater( CCTEC_PLUGIN_FILE, CCTEC_VERSION );
     }
 
     // ── Activation / Deactivation ─────────────────────────────────────────────
