@@ -60,7 +60,7 @@ In **Settings → PCO Events Sync**, click **Connect to Planning Center** and si
 | Sync Source | All Calendar Events (new sites) | Calendar events, chosen signups, or both |
 | Sync Frequency | Hourly | WP-Cron schedule: hourly, every 6h, twice daily, daily |
 | Conflict Strategy | PCO wins | When a WP-edited event changes in PCO: overwrite or skip |
-| Delete Removed Events | On | Trash TEC posts whose PCO instance disappears from the feed |
+| Delete Removed Events | On | Trash upcoming and undated events that disappear from Planning Center. Past events stay |
 | Hidden Events | Off | Also publish events that aren't listed in Church Center. Off: only events listed on the Church Center calendar are synced, and any already on the site are trashed when they stop being listed (even with Delete Removed Events off) |
 | Past Days to Sync | 0 | Pull events this many days into the past (0 = future only) |
 | Pull Registrations | Off | Match events to PCO Signups by name; attach URL + pricing |
@@ -72,6 +72,7 @@ Synced events are public posts, so the plugin publishes only what the church alr
 
 - **Calendar:** only events listed on the Church Center calendar. Events set to "Not available on Church Center" (staff meetings, private events) or "Direct link only" are skipped, unless the church turns on **Hidden Events**. If Planning Center ever stops saying which events are listed, the sync stops and changes nothing rather than guessing.
 - **Registrations:** Planning Center's API doesn't say which signups are hidden from Church Center, so Registrations mode publishes only the signups, or categories of signups, ticked under **Public Signups**. New signups wait until they're chosen. Unticking one moves its event to the Trash at the next sync. A site updating from 1.6.0 or earlier starts with the signups already on its calendar ticked, and a notice asks the church to review them.
+- **Extra copies:** versions up to 1.6.0 could publish the same signup or past event again at every sync. The first syncs after updating keep the original and move identical copies to the Trash.
 - **Pull Registrations** (Calendar mode) adds a register link and prices to a listed calendar event when a signup has the same name, whether or not that signup is hidden in Church Center.
 - No people, attendee or contact details are read.
 

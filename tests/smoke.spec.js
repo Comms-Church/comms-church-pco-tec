@@ -430,6 +430,18 @@ test.describe.serial('Public signups', () => {
     expect((await run(page, { ids: ['901'] })).published).toEqual(['Family Camp']);
   });
 
+  test('unticking a signup takes every copy of its event off', async ({ page }) => {
+    const before = await run(page, { ids: ['901', '902'], copies: '902', screen: true });
+    expect(before.published.filter((title) => title === 'Elder Retreat').length).toBeGreaterThanOrEqual(3);
+    expect((await run(page, { ids: ['901'] })).published).toEqual(['Family Camp']);
+  });
+
+  test('a sync clears copies older versions left, and keeps one', async ({ page }) => {
+    const { published } = await run(page, { ids: ['901', '902'], copies: '902' });
+    expect(published).toEqual(['Elder Retreat', 'Family Camp']);
+    expect((await run(page, { ids: ['901'] })).published).toEqual(['Family Camp']);
+  });
+
   test('an updated site keeps its events, adds nothing new, and is asked to review', async ({ page }) => {
     const data = await run(page, { forget: true });
     expect(data).toMatchObject({ published: ['Family Camp'], chosen: ['901'], review: 1 });
@@ -451,5 +463,17 @@ test.describe.serial('Public signups', () => {
     expect((await run(page, { ids: [] })).published).toEqual([]);
     await page.goto('/wp-admin/options-general.php?page=cctec-settings');
     await expect(page.locator('[name="cctec_sync_source"][value="calendar_all"]')).toBeChecked();
+  });
+
+  test('syncing again never adds copies of undated or past events', async ({ page }) => {
+    const all = ['901', '903', '904'];
+    const once = ['Family Camp', 'Past Picnic', 'Set-Up Team'];
+    for (let sync = 0; sync < 3; sync++) {
+      expect((await run(page, { ids: all, loose: true })).published).toEqual(once);
+    }
+    // Gone from Planning Center: the ongoing team goes too, and the past event stays as a record.
+    expect((await run(page, { ids: all })).published).toEqual(['Family Camp', 'Past Picnic']);
+    // Not chosen: even a past event comes off.
+    expect((await run(page, { ids: ['901'], loose: true })).published).toEqual(['Family Camp']);
   });
 });

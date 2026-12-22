@@ -43,6 +43,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class CCTEC_Sync {
 
     private CCTEC_API $api;
+    private int $copies_trashed = 0;
 
     const LOG_OPTION      = 'cctec_sync_log';
     const LOG_MAX_LINES   = 200;
@@ -89,6 +90,7 @@ class CCTEC_Sync {
         if ( function_exists( 'set_time_limit' ) ) @set_time_limit( 0 );
 
         $source = get_option( 'cctec_sync_source', 'registrations_only' );
+        $this->copies_trashed = 0;
         $this->log( 'info', "Sync started (mode: {$source}, force: " . ( $force ? 'yes' : 'no' ) . ').' );
         $stats = [ 'created' => 0, 'updated' => 0, 'deleted' => 0, 'errors' => 0 ];
 
@@ -171,6 +173,7 @@ class CCTEC_Sync {
             }
             $result = $this->upsert_from_signup( $signup, $force );
             $this->tally( $result, $stats );
+            $stats['deleted'] += $this->trash_copies( '_pco_registration_id', (string) ( $signup['id'] ?? '' ) );
             $synced_keys[] = 'signup_' . ( $signup['id'] ?? '' );
         }
         if ( $waiting ) {
@@ -249,6 +252,7 @@ class CCTEC_Sync {
             foreach ( $event_instances as $idx => $instance ) {
                 $result = $this->upsert_instance( $instance, $signup_map, $force, $is_recurring, $idx );
                 $this->tally( $result, $stats );
+                $stats['deleted'] += $this->trash_copies( '_pco_instance_id', (string) ( $instance['id'] ?? '' ) );
                 $synced_ids[] = $instance['id'] ?? '';
             }
         }
@@ -577,20 +581,35 @@ class CCTEC_Sync {
     }
 
     /**
+     * This plugin's event posts with a meta key (and value, when given), published ones
+     * first and oldest first.
+     *
+     * Read straight from the database: The Events Calendar quietly narrows every event
+     * query, get_posts() included, to dated events that haven't ended. A sync that asked
+     * that way couldn't see its own past or undated events, and made new copies each time.
+     *
+     * @return int[]
+     */
+    private function event_ids( string $meta_key, ?string $value = null, bool $published_only = false ): array {
+        global $wpdb;
+        $statuses = $published_only ? "'publish'" : "'publish','draft','private','pending'";
+        $sql      = $wpdb->prepare(
+            "SELECT DISTINCT p.ID, p.post_status = 'publish' AS live FROM {$wpdb->posts} p
+              INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = %s
+              WHERE p.post_type = %s AND p.post_status IN ( {$statuses} )",
+            $meta_key,
+            self::TEC_CPT
+        );
+        if ( null !== $value ) $sql .= $wpdb->prepare( ' AND m.meta_value = %s', $value );
+        return array_map( 'intval', $wpdb->get_col( $sql . ' ORDER BY live DESC, p.ID ASC' ) );
+    }
+
+    /**
      * Find the WP post ID for a TEC event by a meta key/value pair.
      * Returns 0 if not found.
      */
     private function find_post_by_meta( string $meta_key, string $value ): int {
-        if ( ! $value ) return 0;
-        $posts = get_posts( [
-            'post_type'      => self::TEC_CPT,
-            'post_status'    => [ 'publish', 'draft', 'private', 'pending' ],
-            'numberposts'    => 1,
-            'fields'         => 'ids',
-            'meta_query'     => [ [ 'key' => $meta_key, 'value' => $value ] ],
-            'no_found_rows'  => true,
-        ] );
-        return $posts ? (int) $posts[0] : 0;
+        return $value ? ( $this->event_ids( $meta_key, $value )[0] ?? 0 ) : 0;
     }
 
     /**
@@ -618,8 +637,7 @@ class CCTEC_Sync {
     private function trash_hidden( array $hidden_ids ): int {
         $trashed = 0;
         foreach ( array_unique( array_filter( $hidden_ids ) ) as $instance_id ) {
-            $post_id = $this->find_post_by_meta( '_pco_instance_id', $instance_id );
-            if ( $post_id && 'trash' !== get_post_status( $post_id ) ) {
+            foreach ( $this->event_ids( '_pco_instance_id', $instance_id ) as $post_id ) {
                 wp_trash_post( $post_id );
                 $this->log( 'info', "Trashed post {$post_id}: not listed in Church Center." );
                 $trashed++;
@@ -628,28 +646,55 @@ class CCTEC_Sync {
         return $trashed;
     }
 
-    /** Take a signup's event off the site when the church hasn't chosen it. Drafts stay put. */
+    /**
+     * Versions up to 1.6.0 published another copy of an undated or past event at every sync.
+     * Keep the original, which later syncs update, and move identical copies to the Trash.
+     * One with a different title may be someone's own, so it stays. A site can have thousands:
+     * a sync clears a few hundred, and the next one carries on.
+     */
+    private function trash_copies( string $meta_key, string $value ): int {
+        if ( '' === $value || $this->copies_trashed >= 300 ) return 0;
+        $ids     = $this->event_ids( $meta_key, $value, true );
+        $title   = fn( int $id ) => html_entity_decode( (string) get_post_field( 'post_title', $id ), ENT_QUOTES );
+        $keep    = array_shift( $ids );
+        $trashed = 0;
+        foreach ( $ids as $post_id ) {
+            if ( $this->copies_trashed >= 300 ) break;
+            if ( $title( $post_id ) !== $title( $keep ) ) continue;
+            wp_trash_post( $post_id );
+            $this->copies_trashed++;
+            $trashed++;
+        }
+        if ( $trashed ) $this->log( 'info', "Trashed {$trashed} extra copies of post {$keep}." );
+        return $trashed;
+    }
+
+    private function has_ended( int $post_id ): bool {
+        $end = (string) get_post_meta( $post_id, '_EventEndDateUTC', true );
+        return '' !== $end && $end < gmdate( 'Y-m-d H:i:s' );
+    }
+
+    /**
+     * Take a signup's event off the site when the church hasn't chosen it, and every extra copy
+     * of it (versions up to 1.6.0 could make many). Drafts stay put.
+     */
     private function trash_unchosen( string $signup_id ): int {
-        $post_id = $this->find_post_by_meta( '_pco_signup_id', 'signup_' . $signup_id );
-        if ( ! $post_id || 'publish' !== get_post_status( $post_id ) ) return 0;
-        wp_trash_post( $post_id );
-        $this->log( 'info', "Trashed post {$post_id}: signup {$signup_id} isn't chosen under Public Signups." );
-        return 1;
+        if ( '' === $signup_id ) return 0;
+        $ids = $this->event_ids( '_pco_signup_id', 'signup_' . $signup_id, true );
+        foreach ( $ids as $post_id ) {
+            wp_trash_post( $post_id );
+            $this->log( 'info', "Trashed post {$post_id}: signup {$signup_id} isn't chosen under Public Signups." );
+        }
+        return count( $ids );
     }
 
     private function delete_stale( array $live_ids, string $meta_key ): int {
-        $all = get_posts( [
-            'post_type'     => self::TEC_CPT,
-            'post_status'   => [ 'publish', 'draft', 'private', 'pending' ],
-            'numberposts'   => -1,
-            'fields'        => 'ids',
-            'no_found_rows' => true,
-            'meta_query'    => [ [ 'key' => $meta_key, 'compare' => 'EXISTS' ] ],
-        ] );
+        $all = $this->event_ids( $meta_key );
 
         $deleted = 0;
         foreach ( $all as $post_id ) {
             $stored = get_post_meta( $post_id, $meta_key, true );
+            if ( $this->has_ended( $post_id ) ) continue; // past events stay as the church's archive
             if ( $stored && ! in_array( $stored, $live_ids, true ) ) {
                 wp_trash_post( $post_id );
                 $this->log( 'info', "Trashed post {$post_id} ({$meta_key}={$stored} no longer in PCO feed)." );
