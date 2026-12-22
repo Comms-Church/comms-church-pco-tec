@@ -19,6 +19,8 @@ class CCTEC_Admin {
 
     const PAGE_SLUG    = 'cctec-settings';
     const OPTION_GROUP = 'cctec_settings_group';
+    /** Its own form: WordPress blanks every setting in a group that the form leaves out. */
+    const SIGNUPS_GROUP = 'cctec_signups_group';
 
     public function __construct() {
         add_action( 'admin_menu',    [ $this, 'add_menu' ] );
@@ -47,6 +49,11 @@ class CCTEC_Admin {
     // ── Settings registration ─────────────────────────────────────────────────
 
     public function register_settings(): void {
+        register_setting( self::SIGNUPS_GROUP, 'cctec_public_signups',    [ 'sanitize_callback' => [ 'CCTEC_Sync', 'clean_ids' ] ] );
+        register_setting( self::SIGNUPS_GROUP, 'cctec_public_categories', [ 'sanitize_callback' => [ 'CCTEC_Sync', 'clean_ids' ] ] );
+        // Saving the list, changed or not, is the review the upgrade notice asks for.
+        register_setting( self::SIGNUPS_GROUP, 'cctec_review_signups',    [ 'sanitize_callback' => 'absint' ] );
+
         // ── API credentials ──────────────────────────────────────────────
         register_setting( self::OPTION_GROUP, 'cctec_app_id',  [ 'sanitize_callback' => 'sanitize_text_field' ] );
         register_setting( self::OPTION_GROUP, 'cctec_secret',  [ 'sanitize_callback' => 'sanitize_text_field' ] );
@@ -132,6 +139,15 @@ class CCTEC_Admin {
     // ── Admin notices ─────────────────────────────────────────────────────────
 
     public function show_notices(): void {
+        if ( current_user_can( 'manage_options' ) && get_option( 'cctec_sync_source', 'registrations_only' ) === 'registrations_only' ) {
+            CCTEC_Sync::public_signups();
+            if ( get_option( 'cctec_review_signups' ) ) {
+                echo '<div class="notice notice-warning cctec-review-signups"><p><strong>' . esc_html__( 'Check which Planning Center signups are public.', 'comms-church-pco-tec' ) . '</strong> '
+                    . esc_html__( 'Planning Center doesn\'t tell this plugin which signups you hid from Church Center, so some may be on your calendar. The ones already on your site are still there. New ones now wait until you choose them.', 'comms-church-pco-tec' )
+                    . ' <a href="' . esc_url( admin_url( 'options-general.php?page=' . self::PAGE_SLUG . '#cctec-public-signups' ) ) . '">' . esc_html__( 'Review the list', 'comms-church-pco-tec' ) . '</a></p></div>';
+            }
+        }
+
         $notice = get_transient( 'cctec_admin_notice' );
         if ( ! $notice ) return;
         delete_transient( 'cctec_admin_notice' );
@@ -149,6 +165,70 @@ class CCTEC_Admin {
         if ( strpos( $hook, self::PAGE_SLUG ) === false ) return;
         wp_enqueue_style( 'cctec-admin', CCTEC_PLUGIN_URL . 'assets/admin.css', [], CCTEC_VERSION );
         wp_enqueue_script( 'cctec-admin', CCTEC_PLUGIN_URL . 'assets/admin.js', [ 'jquery' ], CCTEC_VERSION, true );
+    }
+
+    // ── Public signups ────────────────────────────────────────────────────────
+
+    private function render_public_signups( CCTEC_API $api ): void {
+        if ( ! $api->is_configured() || get_option( 'cctec_sync_source', 'registrations_only' ) !== 'registrations_only' ) return;
+
+        $signups    = CCTEC_Cache::remember( 'all_registration_instances', fn() => $api->get_all_registration_instances(), 60 );
+        $public     = CCTEC_Sync::public_signups();
+        $categories = [];
+        ?>
+        <div class="cctec-card" id="cctec-public-signups">
+            <h2><?php esc_html_e( 'Public Signups', 'comms-church-pco-tec' ); ?></h2>
+            <p><?php esc_html_e( 'Choose which signups appear on your website. Planning Center doesn\'t tell this plugin which ones you hid from Church Center, so leave those unticked. New signups stay off your site until you tick them or put them in a ticked category.', 'comms-church-pco-tec' ); ?></p>
+            <?php if ( is_wp_error( $signups ) ) : ?>
+                <p><?php echo esc_html( sprintf(
+                    /* translators: %s: error message */
+                    __( 'The list couldn\'t be loaded from Planning Center: %s Your choices are unchanged.', 'comms-church-pco-tec' ), $signups->get_error_message()
+                ) ); ?></p>
+            <?php elseif ( ! $signups ) : ?>
+                <p><?php esc_html_e( 'Planning Center has no active signups yet.', 'comms-church-pco-tec' ); ?></p>
+            <?php else : ?>
+            <form method="post" action="options.php">
+                <?php settings_fields( self::SIGNUPS_GROUP ); ?>
+                <input type="hidden" name="cctec_review_signups" value="0">
+                <fieldset>
+                    <legend><strong><?php esc_html_e( 'Signups', 'comms-church-pco-tec' ); ?></strong></legend>
+                    <?php foreach ( $signups as $signup ) :
+                        $categories += $signup['_categories'] ?? [];
+                        $id    = (string) $signup['id'];
+                        $start = $signup['_next_time']['attributes']['starts_at'] ?? '';
+                        ?>
+                        <label style="display:block;margin:4px 0">
+                            <input type="checkbox" name="cctec_public_signups[]" value="<?php echo esc_attr( $id ); ?>" <?php checked( in_array( $id, $public['ids'], true ) ); ?>>
+                            <?php echo esc_html( $signup['attributes']['name'] ?? $id ); ?>
+                            <span class="description"><?php echo esc_html( implode( ' · ', array_filter( [
+                                $start ? wp_date( get_option( 'date_format' ), strtotime( $start ) ) : '',
+                                implode( ', ', array_filter( $signup['_categories'] ?? [] ) ),
+                            ] ) ) ); ?></span>
+                        </label>
+                    <?php endforeach; ?>
+                </fieldset>
+                <?php // A ticked category with no active signups right now stays ticked.
+                foreach ( array_diff( $public['categories'], array_map( 'strval', array_keys( $categories ) ) ) as $id ) : ?>
+                    <input type="hidden" name="cctec_public_categories[]" value="<?php echo esc_attr( $id ); ?>">
+                <?php endforeach; ?>
+                <?php if ( $categories ) : ?>
+                <fieldset style="margin-top:12px">
+                    <legend><strong><?php esc_html_e( 'Always publish these categories', 'comms-church-pco-tec' ); ?></strong></legend>
+                    <?php foreach ( $categories as $id => $name ) : ?>
+                        <label style="display:block;margin:4px 0">
+                            <input type="checkbox" name="cctec_public_categories[]" value="<?php echo esc_attr( $id ); ?>" <?php checked( in_array( (string) $id, $public['categories'], true ) ); ?>>
+                            <?php echo esc_html( $name ?: $id ); ?>
+                        </label>
+                    <?php endforeach; ?>
+                    <p class="description"><?php esc_html_e( 'Every signup in a ticked category goes on your site, even one you hid from Church Center.', 'comms-church-pco-tec' ); ?></p>
+                </fieldset>
+                <?php endif; ?>
+                <?php submit_button( __( 'Save Public Signups', 'comms-church-pco-tec' ), 'primary', 'cctec_save_signups' ); ?>
+                <p class="description"><?php esc_html_e( 'Changes reach your calendar at the next sync, or press Sync Now below. Events you untick go to the Trash.', 'comms-church-pco-tec' ); ?></p>
+            </form>
+            <?php endif; ?>
+        </div>
+        <?php
     }
 
     // ── Settings page render ──────────────────────────────────────────────────
@@ -306,7 +386,7 @@ class CCTEC_Admin {
                 <?php /* ── 3. Sync Source ── */ ?>
                 <div class="cctec-card">
                     <h2><?php esc_html_e( 'What to Sync', 'comms-church-pco-tec' ); ?></h2>
-                    <p><?php esc_html_e( 'Choose which Planning Center data drives the sync. Most churches should use Registrations Only.', 'comms-church-pco-tec' ); ?></p>
+                    <p><?php esc_html_e( 'Choose which Planning Center data drives the sync. Most churches should use All Calendar Events: it follows what you show or hide in Church Center.', 'comms-church-pco-tec' ); ?></p>
                     <table class="form-table">
                         <tr>
                             <th><label for="cctec_sync_source"><?php esc_html_e( 'Sync Source', 'comms-church-pco-tec' ); ?></label></th>
@@ -315,12 +395,12 @@ class CCTEC_Admin {
                                 <label style="display:block;margin-bottom:8px">
                                     <input type="radio" name="cctec_sync_source" value="registrations_only" <?php checked( $source, 'registrations_only' ); ?>>
                                     <strong><?php esc_html_e( 'Registrations Only', 'comms-church-pco-tec' ); ?></strong>
-                                    — <?php esc_html_e( 'Only sync events that have a linked PCO Signup. Registration URLs and ticket prices are always attached. Recommended for most churches.', 'comms-church-pco-tec' ); ?>
+                                    — <?php esc_html_e( 'Only sync signups you choose. After saving, tick them under Public Signups below. Registration URLs and ticket prices are always attached.', 'comms-church-pco-tec' ); ?>
                                 </label>
                                 <label style="display:block;margin-bottom:8px">
                                     <input type="radio" name="cctec_sync_source" value="calendar_all" <?php checked( $source, 'calendar_all' ); ?>>
                                     <strong><?php esc_html_e( 'All Calendar Events', 'comms-church-pco-tec' ); ?></strong>
-                                    — <?php esc_html_e( 'Sync every future event from PCO Calendar, including recurring series. Registration data is attached where a matching Signup name is found.', 'comms-church-pco-tec' ); ?>
+                                    — <?php esc_html_e( 'Sync future events listed on your Church Center calendar, including recurring series. Registration data can be attached where a matching Signup name is found. Recommended for most churches.', 'comms-church-pco-tec' ); ?>
                                 </label>
                                 <label style="display:block">
                                     <input type="radio" name="cctec_sync_source" value="both" <?php checked( $source, 'both' ); ?>>
@@ -387,6 +467,8 @@ class CCTEC_Admin {
 
                 <?php submit_button( __( 'Save Settings', 'comms-church-pco-tec' ) ); ?>
             </form>
+
+            <?php $this->render_public_signups( $api ); ?>
 
             <?php /* ── 5. Manual Sync Controls ── */ ?>
             <div class="cctec-card">

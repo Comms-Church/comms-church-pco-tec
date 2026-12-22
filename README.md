@@ -57,6 +57,7 @@ In **Settings → PCO Events Sync**, click **Connect to Planning Center** and si
 
 | Setting | Default | Description |
 |---|---|---|
+| Sync Source | All Calendar Events (new sites) | Calendar events, chosen signups, or both |
 | Sync Frequency | Hourly | WP-Cron schedule: hourly, every 6h, twice daily, daily |
 | Conflict Strategy | PCO wins | When a WP-edited event changes in PCO: overwrite or skip |
 | Delete Removed Events | On | Trash TEC posts whose PCO instance disappears from the feed |
@@ -70,7 +71,8 @@ In **Settings → PCO Events Sync**, click **Connect to Planning Center** and si
 Synced events are public posts, so the plugin publishes only what the church already shows publicly in Church Center:
 
 - **Calendar:** only events listed on the Church Center calendar. Events set to "Not available on Church Center" (staff meetings, private events) or "Direct link only" are skipped, unless the church turns on **Hidden Events**. If Planning Center ever stops saying which events are listed, the sync stops and changes nothing rather than guessing.
-- **Registrations:** Planning Center's API doesn't say which signups are hidden from Church Center, so "Registrations" mode and "Pull Registrations" use every signup that isn't archived. Archive signups that shouldn't be public, or use Calendar mode.
+- **Registrations:** Planning Center's API doesn't say which signups are hidden from Church Center, so Registrations mode publishes only the signups, or categories of signups, ticked under **Public Signups**. New signups wait until they're chosen. Unticking one moves its event to the Trash at the next sync. A site updating from 1.6.0 or earlier starts with the signups already on its calendar ticked, and a notice asks the church to review them.
+- **Pull Registrations** (Calendar mode) adds a register link and prices to a listed calendar event when a signup has the same name, whether or not that signup is hidden in Church Center.
 - No people, attendee or contact details are read.
 
 ## Post Meta Written to TEC Events

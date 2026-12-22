@@ -4,9 +4,9 @@
  *
  * The sync engine. Three modes via cctec_sync_source:
  *
- *   registrations_only  Pull signups from the Registrations API. Only events
- *                       with a PCO signup (i.e. publicly registerable) appear
- *                       on the site. Ideal for most churches.
+ *   registrations_only  Pull signups from the Registrations API. Only signups the
+ *                       church chose (one by one, or by category) appear on the
+ *                       site: the API doesn't say which ones are hidden.
  *
  *   calendar_all        Pull every future event instance from the Calendar API.
  *                       Registration data is attached where a signup name matches.
@@ -109,6 +109,43 @@ class CCTEC_Sync {
         return $stats;
     }
 
+    // ── Which signups are public ──────────────────────────────────────────────
+
+    /**
+     * What the church chose to publish. Planning Center starts signups off as "direct link
+     * only" and its API doesn't say which still are, so nothing is public until chosen.
+     *
+     * On the first run after updating, the signups already on the site are chosen, so no
+     * event disappears; cctec_review_signups asks the church to look the list over.
+     *
+     * @return array{ids:string[],categories:string[]}
+     */
+    public static function public_signups(): array {
+        $ids = get_option( 'cctec_public_signups' );
+        if ( ! is_array( $ids ) ) {
+            global $wpdb;
+            $ids = $wpdb->get_col( $wpdb->prepare(
+                "SELECT DISTINCT m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id
+                  WHERE m.meta_key = '_pco_signup_id' AND p.post_type = %s AND p.post_status = 'publish'",
+                self::TEC_CPT
+            ) );
+            $ids = self::clean_ids( array_map( fn( $v ) => str_replace( 'signup_', '', $v ), $ids ) );
+            update_option( 'cctec_public_signups', $ids );
+            if ( $ids ) update_option( 'cctec_review_signups', 1 );
+        }
+        return [ 'ids' => $ids, 'categories' => self::clean_ids( get_option( 'cctec_public_categories', [] ) ) ];
+    }
+
+    /** @return string[] Planning Center IDs, which are numbers */
+    public static function clean_ids( $ids ): array {
+        return array_values( array_unique( array_filter( array_map( 'strval', (array) $ids ), 'ctype_digit' ) ) );
+    }
+
+    public static function is_public( array $signup, array $public ): bool {
+        return in_array( (string) ( $signup['id'] ?? '' ), $public['ids'], true )
+            || (bool) array_intersect( array_map( 'strval', array_keys( $signup['_categories'] ?? [] ) ), $public['categories'] );
+    }
+
     // ── Registrations mode ────────────────────────────────────────────────────
 
     private function run_registrations( array &$stats, bool $force ): void {
@@ -122,11 +159,22 @@ class CCTEC_Sync {
             return;
         }
 
+        $public      = self::public_signups();
         $synced_keys = [];
+        $waiting     = 0;
         foreach ( $signups as $signup ) {
+            if ( ! self::is_public( $signup, $public ) ) {
+                $waiting++;
+                $synced_keys[] = 'signup_' . ( $signup['id'] ?? '' ); // still in Planning Center, so not stale
+                $stats['deleted'] += $this->trash_unchosen( (string) ( $signup['id'] ?? '' ) );
+                continue;
+            }
             $result = $this->upsert_from_signup( $signup, $force );
             $this->tally( $result, $stats );
             $synced_keys[] = 'signup_' . ( $signup['id'] ?? '' );
+        }
+        if ( $waiting ) {
+            $this->log( 'info', "{$waiting} signup(s) not published: not chosen under Public Signups." );
         }
 
         if ( get_option( 'cctec_delete_removed', '1' ) === '1' ) {
@@ -578,6 +626,15 @@ class CCTEC_Sync {
             }
         }
         return $trashed;
+    }
+
+    /** Take a signup's event off the site when the church hasn't chosen it. Drafts stay put. */
+    private function trash_unchosen( string $signup_id ): int {
+        $post_id = $this->find_post_by_meta( '_pco_signup_id', 'signup_' . $signup_id );
+        if ( ! $post_id || 'publish' !== get_post_status( $post_id ) ) return 0;
+        wp_trash_post( $post_id );
+        $this->log( 'info', "Trashed post {$post_id}: signup {$signup_id} isn't chosen under Public Signups." );
+        return 1;
     }
 
     private function delete_stale( array $live_ids, string $meta_key ): int {

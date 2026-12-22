@@ -219,7 +219,7 @@ class CCTEC_API {
                 'per_page' => $per,
                 'offset'   => $offset,
                 'filter'   => 'unarchived',
-                'include'  => 'next_signup_time,signup_location',
+                'include'  => 'next_signup_time,signup_location,categories',
             ] );
             if ( is_wp_error( $body ) ) return $body;
 
@@ -229,6 +229,7 @@ class CCTEC_API {
 
             $times_map    = $this->build_map( $included, 'SignupTime' );
             $location_map = $this->build_map( $included, 'SignupLocation' );
+            $category_map = $this->build_map( $included, 'Category' );
 
             foreach ( $data as &$signup ) {
                 // Attach next signup time (carries starts_at, ends_at, all_day).
@@ -238,6 +239,12 @@ class CCTEC_API {
                 // Attach location.
                 $loc_rel = $signup['relationships']['signup_location']['data'] ?? null;
                 $signup['_location'] = $loc_rel ? ( $location_map[ $loc_rel['id'] ] ?? null ) : null;
+
+                // Attach categories as [ id => name ].
+                $signup['_categories'] = [];
+                foreach ( $signup['relationships']['categories']['data'] ?? [] as $rel ) {
+                    $signup['_categories'][ (string) $rel['id'] ] = $category_map[ $rel['id'] ]['attributes']['name'] ?? '';
+                }
 
                 $results[] = $signup;
             }

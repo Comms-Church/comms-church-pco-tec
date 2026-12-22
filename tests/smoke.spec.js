@@ -411,3 +411,45 @@ test.describe.serial('Connect to Planning Center', () => {
     expect(raw).not.toMatch(/good|renewable|Smoke Church/);
   });
 });
+
+// Registrations mode through mu-plugins/smoke-signups.php: two signups, one of them hidden
+// in Church Center, which Planning Center's API doesn't mention.
+test.describe.serial('Public signups', () => {
+  const run = async (page, q = {}) => {
+    const res = await page.request.post('/wp-admin/admin-ajax.php', { form: { action: 'smoke_signups', q: JSON.stringify(q) } });
+    expect(res.ok()).toBeTruthy();
+    const { data } = await res.json();
+    expect(data.html).not.toMatch(PHP_ERRORS);
+    return data;
+  };
+
+  test('only chosen signups reach the calendar, and unticking takes one off', async ({ page }) => {
+    expect((await run(page, { ids: [] })).published).toEqual([]);
+    expect((await run(page, { ids: ['901'] })).published).toEqual(['Family Camp']);
+    expect((await run(page, { ids: ['901'], categories: ['5'] })).published).toEqual(['Elder Retreat', 'Family Camp']);
+    expect((await run(page, { ids: ['901'] })).published).toEqual(['Family Camp']);
+  });
+
+  test('an updated site keeps its events, adds nothing new, and is asked to review', async ({ page }) => {
+    const data = await run(page, { forget: true });
+    expect(data).toMatchObject({ published: ['Family Camp'], chosen: ['901'], review: 1 });
+    const { html } = await run(page, { screen: true });
+    expect(html).toContain('cctec-review-signups');
+    expect(html).toMatch(/value="901"\s+checked/);
+    expect(html).toMatch(/value="902"\s*>/);
+  });
+
+  test('saving the list ends the review and keeps the other settings', async ({ page }) => {
+    const { html } = await run(page, { screen: true });
+    await page.goto('/wp-admin/');
+    await page.evaluate((h) => { document.body.innerHTML = h; }, html);
+    await page.locator('[name="cctec_public_signups[]"][value="902"]').evaluate((c) => { c.checked = true; });
+    await page.locator('#cctec_save_signups').evaluate((b) => b.form.requestSubmit(b));
+    await page.waitForURL(/settings-updated|options/);
+    const after = await run(page, {});
+    expect(after).toMatchObject({ review: 0, chosen: ['901', '902'], published: ['Elder Retreat', 'Family Camp'] });
+    expect((await run(page, { ids: [] })).published).toEqual([]);
+    await page.goto('/wp-admin/options-general.php?page=cctec-settings');
+    await expect(page.locator('[name="cctec_sync_source"][value="calendar_all"]')).toBeChecked();
+  });
+});

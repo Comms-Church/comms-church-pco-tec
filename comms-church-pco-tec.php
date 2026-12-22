@@ -70,10 +70,13 @@ class CCTEC {
 
         // Seed defaults — add_option() is a no-op if the key already exists,
         // so this is safe to call on upgrades as well as fresh installs.
+        // New sites start on Calendar, where Planning Center says what's hidden. A site that has
+        // synced before keeps what it was doing.
+        $new      = ! get_option( 'cctec_last_sync' );
         $defaults = [
             'cctec_conflict_strategy'  => 'pco_wins',
             'cctec_sync_lookback_days' => 0,
-            'cctec_sync_source'        => 'registrations_only',
+            'cctec_sync_source'        => $new ? 'calendar_all' : 'registrations_only',
             'cctec_pull_registrations' => '0',
             'cctec_delete_removed'     => '1',
             'cctec_cache_ttl'          => 300,
