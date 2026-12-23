@@ -48,6 +48,17 @@ class CCTEC_Admin {
 
     // ── Settings registration ─────────────────────────────────────────────────
 
+    /**
+     * The saved secret is never printed into the page, so a blank field means "no change",
+     * unless the Application ID was cleared too.
+     */
+    public function sanitize_secret( $v ): string {
+        $v = sanitize_text_field( (string) $v );
+        if ( '' !== $v ) return $v;
+        $cleared = isset( $_POST['cctec_app_id'] ) && '' === trim( (string) $_POST['cctec_app_id'] );
+        return $cleared ? '' : (string) get_option( 'cctec_secret', '' );
+    }
+
     public function register_settings(): void {
         register_setting( self::SIGNUPS_GROUP, 'cctec_public_signups',    [ 'sanitize_callback' => [ 'CCTEC_Sync', 'clean_ids' ] ] );
         register_setting( self::SIGNUPS_GROUP, 'cctec_public_categories', [ 'sanitize_callback' => [ 'CCTEC_Sync', 'clean_ids' ] ] );
@@ -56,7 +67,7 @@ class CCTEC_Admin {
 
         // ── API credentials ──────────────────────────────────────────────
         register_setting( self::OPTION_GROUP, 'cctec_app_id',  [ 'sanitize_callback' => 'sanitize_text_field' ] );
-        register_setting( self::OPTION_GROUP, 'cctec_secret',  [ 'sanitize_callback' => 'sanitize_text_field' ] );
+        register_setting( self::OPTION_GROUP, 'cctec_secret',  [ 'sanitize_callback' => [ $this, 'sanitize_secret' ] ] );
 
         // ── Sync settings ────────────────────────────────────────────────
         register_setting( self::OPTION_GROUP, 'cctec_sync_frequency',   [ 'sanitize_callback' => [ $this, 'sanitize_frequency' ] ] );
@@ -318,7 +329,7 @@ class CCTEC_Admin {
                         </tr>
                         <tr>
                             <th><label for="cctec_secret"><?php esc_html_e( 'Secret', 'comms-church-pco-tec' ); ?></label></th>
-                            <td><input type="password" id="cctec_secret" name="cctec_secret" value="<?php echo esc_attr( get_option( 'cctec_secret', '' ) ); ?>" class="regular-text" autocomplete="off"></td>
+                            <td><input type="password" id="cctec_secret" name="cctec_secret" value="" placeholder="<?php echo get_option( 'cctec_secret' ) ? esc_attr__( 'Saved. Leave blank to keep it.', 'comms-church-pco-tec' ) : ''; ?>" class="regular-text" autocomplete="new-password"></td>
                         </tr>
                     </table>
                 </div>

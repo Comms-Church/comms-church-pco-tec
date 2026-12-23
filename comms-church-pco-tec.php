@@ -3,7 +3,7 @@
  * Plugin Name: Comms.Church — PCO Events → The Events Calendar
  * Plugin URI:  https://comms.church
  * Description: Syncs Planning Center Events (and optional Registrations signup links) into The Events Calendar. Automatic scheduled sync + manual trigger. API credentials stored securely server-side.
- * Version:     1.7.1
+ * Version:     1.7.2
  * Author:      Comms.Church
  * Author URI:  https://comms.church
  * License:     GPL-2.0+
@@ -14,15 +14,12 @@
 
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-define( 'CCTEC_VERSION',     '1.7.1' );
+define( 'CCTEC_VERSION',     '1.7.2' );
 define( 'CCTEC_PLUGIN_DIR',  plugin_dir_path( __FILE__ ) );
 define( 'CCTEC_PLUGIN_URL',  plugin_dir_url( __FILE__ ) );
 define( 'CCTEC_PLUGIN_FILE', __FILE__ );
 
-// The Comms.Church app at Planning Center. The ID isn't a secret. Both can be set in
-// wp-config.php for testing; an empty ID hides "Connect to Planning Center".
-if ( ! defined( 'CCTEC_OAUTH_CLIENT_ID' ) )    define( 'CCTEC_OAUTH_CLIENT_ID', '28de647b8922b3b0bc671c0935ffbe8c7e6c78a46bf2b686bfb30f4aadd91733' );
-if ( ! defined( 'CCTEC_OAUTH_REDIRECT_URI' ) ) define( 'CCTEC_OAUTH_REDIRECT_URI', 'https://comms.church/pco-connect/' );
+require_once CCTEC_PLUGIN_DIR . 'includes/oauth-app.php';
 
 add_action( 'plugins_loaded', [ 'CCTEC', 'boot' ], 5 );
 

@@ -47,7 +47,8 @@ In **Settings → PCO Events Sync**, click **Connect to Planning Center** and si
 - Access renews on its own. Tokens are stored encrypted (key from the site's `AUTH_KEY` salt) and never leave the site. There's no app secret: the Comms.Church app is a public OAuth app using PKCE.
 - Each plugin connects on its own; connecting one doesn't affect another.
 - Sites already using a Personal Access Token keep working, and the token fields stay until they connect. Connecting removes the token. New sites only see the button.
-- Disconnect cancels the access at Planning Center too. Deleting the plugin removes the stored connection.
+- Disconnect cancels the access at Planning Center too, and so does deleting the plugin, which also removes any stored keys.
+- **Copies and moves.** A connection belongs to the web address it was made at (http/https and www don't matter). A staging copy, or a site that moves to a new address, asks to be connected again and never uses, renews or cancels the original's access.
 - For testing, `CCTEC_OAUTH_CLIENT_ID` and `CCTEC_OAUTH_REDIRECT_URI` can be set in `wp-config.php`. An empty client ID hides the button.
 - Code: `includes/class-cctec-oauth.php`. PCO Registrations, PCO Groups and Church Links share a newer copy of the same class (`shared/pco-oauth/` in the suite folder); keep fixes in step.
 

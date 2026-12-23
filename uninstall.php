@@ -1,7 +1,21 @@
 <?php
 /**
- * Deleting the plugin removes its connection to Planning Center. Synced events stay.
+ * Deleting the plugin cancels its access to Planning Center and removes its keys and
+ * everything it saved from there. Synced events and the sync settings stay, so
+ * reinstalling carries on where it left off.
  */
 if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) exit;
 
-delete_option( 'cctec_oauth' );
+require_once __DIR__ . '/includes/oauth-app.php';
+require_once __DIR__ . '/includes/class-cctec-oauth.php';
+CCTEC_OAuth::remove();
+
+delete_option( 'cctec_app_id' );
+delete_option( 'cctec_secret' );
+
+global $wpdb;
+$wpdb->query(
+    "DELETE FROM {$wpdb->options}
+     WHERE option_name LIKE '\_transient\_cctec%'
+        OR option_name LIKE '\_transient\_timeout\_cctec%'"
+);

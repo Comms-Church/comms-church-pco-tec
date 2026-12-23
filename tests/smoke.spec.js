@@ -242,6 +242,31 @@ test.describe.serial('Connect to Planning Center', () => {
     await expect(card(page)).toHaveCount(0);
   });
 
+  test('the saved secret is never printed back, and a blank field keeps it', async ({ page }) => {
+    const form = `${SETTINGS}&smoke_no_oauth=1`;
+    const save = async (id, secret) => {
+      await page.goto(form);
+      await page.locator('#cctec_app_id').fill(id);
+      await page.locator('#cctec_secret').fill(secret);
+      await page.locator('#cctec_secret').evaluate((el) => el.form.requestSubmit());
+      await expect(page.locator('#setting-error-settings_updated')).toBeVisible();
+    };
+    const stored = async () => {
+      await page.goto('/wp-admin/options.php');
+      const field = page.locator('[name="cctec_secret"]');
+      return (await field.count()) ? field.inputValue() : '';
+    };
+    await save('old-id', 'hush-hush');
+    await page.goto(form);
+    expect(await page.content()).not.toContain('hush-hush');
+    await expect(page.locator('#cctec_secret')).toHaveAttribute('placeholder', /Saved/);
+    await save('old-id', '');
+    expect(await stored()).toBe('hush-hush');
+    // Clearing the Application ID clears both.
+    await save('', '');
+    expect(await stored()).toBe('');
+  });
+
   test('sends the admin to Planning Center with nothing secret', async ({ page }) => {
     const { sentTo, state } = await startConnecting(page);
     expect(sentTo.origin + sentTo.pathname).toBe('https://api.planningcenteronline.com/oauth/authorize');
@@ -483,5 +508,39 @@ test.describe('Updates', () => {
     const check = async (latest) => (await request.get(`/?smoke_update_check=${latest}`)).json();
     expect(await check('99.0.0')).toEqual({ offered: '99.0.0', package: 'https://example.com/comms-church-pco-tec.zip', current: false });
     expect(await check('0.0.1')).toEqual({ offered: null, package: null, current: true });
+  });
+});
+
+test.describe.serial('A copied or deleted site', () => {
+  const ask = async (request, what) => (await request.get(`/?smoke_connection=${what}`)).json();
+  test.afterAll(async ({ playwright, baseURL }) => {
+    const request = await playwright.request.newContext({ baseURL });
+    await ask(request, 'restore');
+    await request.dispose();
+  });
+
+  test("a copy doesn't use, renew or cancel the original site's connection", async ({ request }) => {
+    const r = await ask(request, 'copy');
+    const works = { status: 'connected', token: 'new', calls: ['token'] };
+    expect(r.here).toEqual(works);
+    expect(r.www).toEqual(works); // same site, only https and www
+    expect(r.copy).toEqual({ status: 'lost', token: null, calls: [] });
+    expect(r.back).toEqual(works);
+  });
+
+  test('deleting the plugin cancels its access and leaves no keys behind', async ({ request }) => {
+    expect(await ask(request, 'seed')).toBe('seeded');
+    expect(await ask(request, 'uninstall')).toEqual({ loaded: false, calls: ['revoke'], left: [] });
+    expect(await ask(request, 'restore')).toBe('restored');
+    // Deleting it from a copy must not cut off the original.
+    expect(await ask(request, 'seed')).toBe('seeded');
+    expect(await ask(request, 'uninstall_copy')).toEqual({ loaded: false, calls: [], left: [] });
+  });
+});
+
+test('an event card or button disappears when its event is hidden', async ({ request }) => {
+  const hidden = [false, false];
+  expect(await (await request.get('/?smoke_hidden=1')).json()).toEqual({
+    publish: [true, true], draft: hidden, private: hidden, trash: hidden, password: hidden,
   });
 });

@@ -40,7 +40,21 @@ class CCTEC_OAuth {
     public static function status(): string {
         if ( ! get_option( self::OPTION ) ) return 'none';
         $c = self::load();
-        return $c && empty( $c['lost'] ) ? 'connected' : 'lost';
+        return $c && empty( $c['lost'] ) && ! self::moved( $c ) ? 'connected' : 'lost';
+    }
+
+    /** This site's address, ignoring http or https and www. */
+    private static function site(): string {
+        $u = wp_parse_url( (string) get_option( 'home' ) );
+        return preg_replace( '/^www\./', '', strtolower( $u['host'] ?? '' ) ) . ( isset( $u['port'] ) ? ':' . $u['port'] : '' ) . rtrim( $u['path'] ?? '', '/' );
+    }
+
+    /**
+     * Was this connection made at another address? Then this site is probably a copy (staging,
+     * say), and using, renewing or canceling the connection could cut off the original.
+     */
+    private static function moved( array $c ): bool {
+        return ! empty( $c['site'] ) && $c['site'] !== self::site();
     }
 
     /** Who connected, and which church: [ 'name' => …, 'org' => … ], either possibly ''. */
@@ -70,6 +84,7 @@ class CCTEC_OAuth {
     }
 
     private static function save( array $data ): void {
+        $data['site'] = self::site();
         $nonce = random_bytes( SODIUM_CRYPTO_SECRETBOX_NONCEBYTES );
         $box   = sodium_crypto_secretbox( wp_json_encode( $data ), $nonce, self::key() );
         update_option( self::OPTION, base64_encode( $nonce . $box ), false );
@@ -85,7 +100,7 @@ class CCTEC_OAuth {
      */
     public static function access_token( bool $renew = false ) {
         $c = self::load();
-        if ( ! $c || ! empty( $c['lost'] ) ) return self::lost_error();
+        if ( ! $c || ! empty( $c['lost'] ) || self::moved( $c ) ) return self::lost_error();
         if ( ! $renew && $c['expires'] > time() + 5 * MINUTE_IN_SECONDS ) return $c['access'];
 
         $new = self::request_token( [ 'grant_type' => 'refresh_token', 'refresh_token' => $c['refresh'] ] );
@@ -275,11 +290,16 @@ class CCTEC_OAuth {
         ] );
     }
 
+    /** Cancel this site's access at Planning Center and forget it. A copy only forgets. For uninstall.php too. */
+    public static function remove(): void {
+        $c = self::load();
+        if ( ! empty( $c['refresh'] ) && ! self::moved( $c ) ) self::revoke( $c['refresh'] );
+        delete_option( self::OPTION );
+    }
+
     public function disconnect(): void {
         $this->authorize_request( 'disconnect' );
-        $c = self::load();
-        if ( ! empty( $c['refresh'] ) ) self::revoke( $c['refresh'] );
-        delete_option( self::OPTION );
+        self::remove();
         CCTEC_Cache::flush_all();
         $this->done( 'success', __( 'Planning Center is disconnected. Events already on your site stay put, but new ones won\'t sync.', 'comms-church-pco-tec' ) );
     }
@@ -290,7 +310,9 @@ class CCTEC_OAuth {
         if ( ! current_user_can( 'manage_options' ) || self::status() !== 'lost' ) return;
         printf(
             '<div class="notice notice-error cctec-oauth-lost"><p>%s <a href="%s">%s</a></p></div>',
-            esc_html__( 'Planning Center is disconnected, so events have stopped syncing to your calendar.', 'comms-church-pco-tec' ),
+            self::moved( self::load() ?? [] )
+                ? esc_html__( 'This site has a new address or is a copy of another one, so it isn\'t using the Planning Center connection it came with. The original site isn\'t affected.', 'comms-church-pco-tec' )
+                : esc_html__( 'Planning Center is disconnected, so events have stopped syncing to your calendar.', 'comms-church-pco-tec' ),
             esc_url( self::action_url( 'start' ) ),
             esc_html__( 'Reconnect', 'comms-church-pco-tec' )
         );

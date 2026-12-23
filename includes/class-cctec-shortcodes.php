@@ -60,6 +60,12 @@ class CCTEC_Shortcodes {
         wp_enqueue_style( 'cctec-front', CCTEC_PLUGIN_URL . 'assets/front.css', [], CCTEC_VERSION );
     }
 
+    /** Published and not behind a password, or the page being previewed. The sync trashes events a church hides. */
+    private function is_visible( int $post_id ): bool {
+        $shown = 'publish' === get_post_status( $post_id ) || ( is_preview() && get_the_ID() === $post_id );
+        return $shown && ! post_password_required( $post_id );
+    }
+
     // ── [pco_register] ────────────────────────────────────────────────────────
 
     public function render_register_button( $atts ): string {
@@ -74,7 +80,7 @@ class CCTEC_Shortcodes {
         $this->do_enqueue();
 
         $post_id = $atts['id'] ? (int) $atts['id'] : get_the_ID();
-        if ( ! $post_id ) return '';
+        if ( ! $post_id || ! $this->is_visible( $post_id ) ) return '';
 
         $reg_url = get_post_meta( $post_id, '_pco_registration_url', true );
         if ( ! $reg_url ) return '';
@@ -115,7 +121,7 @@ class CCTEC_Shortcodes {
         if ( ! $post_id ) return '';
 
         $post = get_post( $post_id );
-        if ( ! $post || $post->post_type !== 'tribe_events' ) return '';
+        if ( ! $post || $post->post_type !== 'tribe_events' || ! $this->is_visible( $post_id ) ) return '';
 
         $color     = $this->resolve_color( $atts['color'] );
         $label     = $atts['label'] ?: $this->default_label();
