@@ -12,6 +12,7 @@ CCTEC_OAuth::remove();
 
 delete_option( 'cctec_app_id' );
 delete_option( 'cctec_secret' );
+delete_option( 'cctec_empty_reply' );
 
 global $wpdb;
 $wpdb->query(

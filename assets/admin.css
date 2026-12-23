@@ -74,28 +74,6 @@
 .cctec-log-error   td:nth-child(2) { color: #b32d2e; }
 .cctec-log-info    td:nth-child(2) { color: #135e96; }
 
-/* ── TEC event meta box ──────────────────────────────────────────────────── */
-.cctec-event-meta-box {
-    background: #f6f7f7;
-    border-left: 4px solid #2271b1;
-    padding: 12px 14px;
-    margin: 12px 0;
-    border-radius: 0 3px 3px 0;
-    font-size: 13px;
-}
-
-.cctec-event-meta-box h4 {
-    margin: 0 0 8px;
-    font-size: 13px;
-    font-weight: 600;
-    color: #2271b1;
-}
-
-.cctec-event-meta-box p {
-    margin: 4px 0;
-    color: #3c434a;
-}
-
 /* ── Destructive action ──────────────────────────────────────────────────── */
 .cctec-danger-zone {
     margin-top: 16px;

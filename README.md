@@ -13,7 +13,7 @@ This plugin is free so churches can spend less on their websites. If you use it 
 - Creates TEC Venues from PCO Locations (matched by PCO ID, so they're never duplicated)
 - Optionally matches each calendar event to a PCO Signup of the same name and stores the registration URL, ticket types, and price range as post meta
 - Detects unchanged events (via `updated_at`) so unchanged events don't get re-written on every pass
-- **Conflict strategy** — choose "PCO wins" (always overwrite) or "Manual wins" (skip events flagged as manually edited in WP)
+- **Conflict strategy** — choose "PCO wins" (always overwrite) or "Manual wins" (keep events edited in WordPress, with a button on each one to go back to PCO's version)
 - Full sync log visible in WP Admin, rolling 200 lines
 
 ## Requirements
@@ -60,12 +60,19 @@ In **Settings → PCO Events Sync**, click **Connect to Planning Center** and si
 |---|---|---|
 | Sync Source | All Calendar Events (new sites) | Calendar events, chosen signups, or both |
 | Sync Frequency | Hourly | WP-Cron schedule: hourly, every 6h, twice daily, daily |
-| Conflict Strategy | PCO wins | When a WP-edited event changes in PCO: overwrite or skip |
-| Delete Removed Events | On | Trash upcoming and undated events that disappear from Planning Center. Past events stay |
+| Conflict Strategy | PCO wins | When a WP-edited event changes in PCO: overwrite it, or keep the edits (see below) |
+| Delete Removed Events | On | Trash upcoming and undated events that disappear from Planning Center. Past events stay. If Planning Center sends back nothing at all, five or more upcoming events are left alone and a notice asks the church to check |
 | Hidden Events | Off | Also publish events that aren't listed in Church Center. Off: only events listed on the Church Center calendar are synced, and any already on the site are trashed when they stop being listed (even with Delete Removed Events off) |
-| Past Days to Sync | 0 | Pull events this many days into the past (0 = future only) |
 | Pull Registrations | Off | Match events to PCO Signups by name; attach URL + pricing |
 | API Cache TTL | 300s | How long raw PCO API pages are cached between syncs |
+
+## Staff edits
+
+An event counts as edited when anyone saves it in WordPress after the last sync wrote it, however they saved it. The Planning Center box on the event's edit screen says where it stands.
+
+- **PCO wins:** edits last until the event next changes in Planning Center.
+- **Manual wins:** the event stops following Planning Center. If it later changes there, the box says so. An edited event that's removed from Planning Center still goes to the Trash.
+- **Use Planning Center's Version** (in the box) replaces that one event, including its image, and it follows Planning Center again. **Force Full Re-sync** in the settings does this for every event.
 
 ## What reaches the public website
 
@@ -90,7 +97,7 @@ Synced events are public posts, so the plugin publishes only what the church alr
 | `_pco_min_price` | Lowest ticket price in dollars (if matched) |
 | `_pco_max_price` | Highest ticket price (if matched) |
 | `_pco_ticket_types` | JSON array of `{name, price, capacity}` objects |
-| `_pco_manually_edited` | `1` if editor flagged this event as manually edited |
+| `_pco_held` | Fingerprint of a newer PCO version that Manual wins kept off an edited event |
 
 ## Repo Structure
 

@@ -34,7 +34,8 @@
  *  _pco_synced            int      Unix timestamp of last sync write
  *  _pco_is_recurring      int      1 if part of a series
  *  _pco_series_index      int      0-based position in series
- *  _pco_manually_edited   string   '1' if editor flagged manual_wins protection
+ *  _pco_held              string   Fingerprint of a newer Planning Center version that
+ *                                  "Manual wins" kept off an event edited here
  *  _pco_image_url         string   (written by CCTEC_Images)
  *  _pco_image_attachment_id int    (written by CCTEC_Images)
  */
@@ -49,6 +50,7 @@ class CCTEC_Sync {
     const LOG_MAX_LINES   = 200;
     const TEC_CPT         = 'tribe_events';
     const SERIES_TAXONOMY = 'cctec_series';
+    const EMPTY_LIMIT     = 5; // see delete_stale()
 
     public function __construct() {
         $this->api = new CCTEC_API();
@@ -180,9 +182,7 @@ class CCTEC_Sync {
             $this->log( 'info', "{$waiting} signup(s) not published: not chosen under Public Signups." );
         }
 
-        if ( get_option( 'cctec_delete_removed', '1' ) === '1' ) {
-            $stats['deleted'] += $this->delete_stale( $synced_keys, '_pco_signup_id' );
-        }
+        $this->delete_stale( $synced_keys, '_pco_signup_id', ! $signups, $stats );
     }
 
     // ── Calendar mode ─────────────────────────────────────────────────────────
@@ -257,9 +257,7 @@ class CCTEC_Sync {
             }
         }
 
-        if ( get_option( 'cctec_delete_removed', '1' ) === '1' ) {
-            $stats['deleted'] += $this->delete_stale( $synced_ids, '_pco_instance_id' );
-        }
+        $this->delete_stale( $synced_ids, '_pco_instance_id', ! $instances, $stats );
     }
 
     // ── Registrations upsert ──────────────────────────────────────────────────
@@ -308,6 +306,7 @@ class CCTEC_Sync {
                  && ! $this->timezone_changed( $existing_id ) ) {
                 return 'noop';
             }
+            if ( $this->keep_edits( $existing_id, $fingerprint ) ) return 'noop';
         }
 
         // Venue — only attempt if we have a location name.
@@ -345,6 +344,7 @@ class CCTEC_Sync {
         update_post_meta( $post_id, '_pco_updated_at',       $updated_at );
         update_post_meta( $post_id, '_pco_fingerprint',      $fingerprint );
         update_post_meta( $post_id, '_pco_synced',           time() );
+        delete_post_meta( $post_id, '_pco_held' );
 
         $this->maybe_sideload_image( $post_id, $name,
             CCTEC_Images::url_from_signup( $attrs )
@@ -426,13 +426,7 @@ class CCTEC_Sync {
                  && ! $this->timezone_changed( $existing_id ) ) {
                 return 'noop';
             }
-            // Conflict strategy.
-            if ( get_option( 'cctec_conflict_strategy', 'pco_wins' ) === 'manual_wins' ) {
-                if ( get_post_meta( $existing_id, '_pco_manually_edited', true ) ) {
-                    $this->log( 'info', "Post {$existing_id} skipped (manual_wins)." );
-                    return 'noop';
-                }
-            }
+            if ( $this->keep_edits( $existing_id, $fingerprint ) ) return 'noop';
         }
 
         // Venue.
@@ -475,6 +469,7 @@ class CCTEC_Sync {
         update_post_meta( $post_id, '_pco_updated_at',        $updated_at );
         update_post_meta( $post_id, '_pco_fingerprint',       $fingerprint );
         update_post_meta( $post_id, '_pco_synced',            time() );
+        delete_post_meta( $post_id, '_pco_held' );
         update_post_meta( $post_id, '_pco_is_recurring',      $is_recurring ? 1 : 0 );
         update_post_meta( $post_id, '_pco_series_index',      $series_index );
         update_post_meta( $post_id, '_pco_registration_url',  $reg_url );
@@ -494,6 +489,48 @@ class CCTEC_Sync {
         $note = $is_recurring ? " [series #{$series_index}]" : '';
         $this->log( 'info', "{$action} post {$post_id} ← instance {$instance_id} ({$name}){$note}." );
         return $action;
+    }
+
+    // ── Staff edits ───────────────────────────────────────────────────────────
+
+    /**
+     * Has anyone saved this event since a sync last wrote it? A sync stamps _pco_synced
+     * after its own save, so any later save was made here.
+     */
+    public static function edited_here( int $post_id ): bool {
+        $synced = (int) get_post_meta( $post_id, '_pco_synced', true );
+        return $synced && (int) get_post_modified_time( 'U', true, $post_id ) > $synced;
+    }
+
+    /**
+     * "Manual wins": leave an event alone once it has been edited here. Logged once for each
+     * new Planning Center version, not at every sync.
+     */
+    private function keep_edits( int $post_id, string $fingerprint ): bool {
+        if ( get_option( 'cctec_conflict_strategy', 'pco_wins' ) !== 'manual_wins' || ! self::edited_here( $post_id ) ) return false;
+        if ( get_post_meta( $post_id, '_pco_held', true ) !== $fingerprint ) {
+            update_post_meta( $post_id, '_pco_held', $fingerprint );
+            $this->log( 'info', "Post {$post_id} was edited here, so Planning Center's newer version was not used (Manual wins)." );
+        }
+        return true;
+    }
+
+    /**
+     * Replace one event with Planning Center's version, whatever was edited here: forget what
+     * the last sync wrote, then sync. If Planning Center doesn't send the event, nothing changes
+     * and it stays protected.
+     */
+    public function repull( int $post_id ): bool {
+        $was = [];
+        foreach ( [ '_pco_synced' => time(), '_pco_fingerprint' => '', '_pco_image_url' => '' ] as $key => $value ) {
+            $was[ $key ] = get_post_meta( $post_id, $key, true );
+            update_post_meta( $post_id, $key, $value );
+        }
+        CCTEC_Cache::flush_all();
+        $this->run();
+        if ( get_post_meta( $post_id, '_pco_fingerprint', true ) ) return true;
+        foreach ( $was as $key => $value ) update_post_meta( $post_id, $key, $value );
+        return false;
     }
 
     // ── Shared helpers ────────────────────────────────────────────────────────
@@ -613,11 +650,6 @@ class CCTEC_Sync {
     }
 
     /**
-     * Trash TEC posts whose $meta_key value is no longer in $live_ids.
-     * Only touches posts that have the meta key (i.e. created by this plugin).
-     * Excludes already-trashed posts to avoid double-counting.
-     */
-    /**
      * The parent Event's attributes for an instance: from the included data, or one API call.
      */
     private function event_attributes( array $instance ): array {
@@ -688,20 +720,35 @@ class CCTEC_Sync {
         return count( $ids );
     }
 
-    private function delete_stale( array $live_ids, string $meta_key ): int {
-        $all = $this->event_ids( $meta_key );
-
-        $deleted = 0;
-        foreach ( $all as $post_id ) {
-            $stored = get_post_meta( $post_id, $meta_key, true );
-            if ( $this->has_ended( $post_id ) ) continue; // past events stay as the church's archive
-            if ( $stored && ! in_array( $stored, $live_ids, true ) ) {
-                wp_trash_post( $post_id );
-                $this->log( 'info', "Trashed post {$post_id} ({$meta_key}={$stored} no longer in PCO feed)." );
-                $deleted++;
+    /**
+     * "Delete Removed Events": trash this plugin's events whose $meta_key value is no longer
+     * in $live_ids. Past events stay as the church's archive.
+     *
+     * An empty reply is more likely a mistake (lost access, say) than a church clearing its
+     * whole calendar, so it never removes EMPTY_LIMIT events or more: a notice asks instead.
+     */
+    private function delete_stale( array $live_ids, string $meta_key, bool $empty_reply, array &$stats ): void {
+        $stale = [];
+        if ( get_option( 'cctec_delete_removed', '1' ) === '1' ) {
+            foreach ( $this->event_ids( $meta_key ) as $post_id ) {
+                $stored = get_post_meta( $post_id, $meta_key, true );
+                if ( $stored && ! in_array( $stored, $live_ids, true ) && ! $this->has_ended( $post_id ) ) $stale[ $post_id ] = $stored;
             }
         }
-        return $deleted;
+
+        if ( $empty_reply && count( $stale ) >= self::EMPTY_LIMIT ) {
+            update_option( 'cctec_empty_reply', count( $stale ) );
+            $this->log( 'error', sprintf( 'Planning Center sent back nothing, so %d upcoming events were left alone.', count( $stale ) ) );
+            $stats['errors']++;
+            return;
+        }
+        delete_option( 'cctec_empty_reply' );
+
+        foreach ( $stale as $post_id => $stored ) {
+            wp_trash_post( $post_id );
+            $this->log( 'info', "Trashed post {$post_id} ({$meta_key}={$stored} no longer in PCO feed)." );
+            $stats['deleted']++;
+        }
     }
 
     /**

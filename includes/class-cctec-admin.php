@@ -4,7 +4,7 @@
  *
  * Registers the Settings → PCO Events Sync admin page with five sections:
  *   1. API Credentials
- *   2. Sync Settings (frequency, conflict strategy, lookback, delete stale)
+ *   2. Sync Settings (frequency, conflict strategy, delete stale)
  *   3. Registrations (optional signup link pull)
  *   4. Cache
  *   5. Sync Log + manual trigger
@@ -30,8 +30,8 @@ class CCTEC_Admin {
         add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_assets' ] );
 
         // TEC event meta box
-        add_action( 'tribe_events_single_meta_details_section_start', [ $this, 'maybe_render_pco_meta_box' ] );
-        add_action( 'save_post_tribe_events', [ $this, 'save_manually_edited_flag' ], 10, 2 );
+        add_action( 'add_meta_boxes_tribe_events', [ $this, 'add_event_box' ] );
+        add_action( 'admin_post_cctec_repull',     [ $this, 'handle_repull' ] );
     }
 
     // ── Menu ──────────────────────────────────────────────────────────────────
@@ -74,9 +74,6 @@ class CCTEC_Admin {
         register_setting( self::OPTION_GROUP, 'cctec_conflict_strategy',[ 'sanitize_callback' => [ $this, 'sanitize_strategy' ] ] );
         register_setting( self::OPTION_GROUP, 'cctec_delete_removed',   [ 'sanitize_callback' => 'sanitize_text_field' ] );
         register_setting( self::OPTION_GROUP, 'cctec_include_hidden',   [ 'sanitize_callback' => fn( $v ) => '1' === $v ? '1' : '0' ] );
-        register_setting( self::OPTION_GROUP, 'cctec_sync_lookback_days', [
-            'sanitize_callback' => function( $v ) { return max( 0, intval( $v ) ); },
-        ] );
 
         // ── Sync source ──────────────────────────────────────────────────
         register_setting( self::OPTION_GROUP, 'cctec_sync_source', [ 'sanitize_callback' => [ $this, 'sanitize_sync_source' ] ] );
@@ -157,6 +154,16 @@ class CCTEC_Admin {
                     . esc_html__( 'Planning Center doesn\'t tell this plugin which signups you hid from Church Center, so some may be on your calendar. The ones already on your site are still there. New ones now wait until you choose them.', 'comms-church-pco-tec' )
                     . ' <a href="' . esc_url( admin_url( 'options-general.php?page=' . self::PAGE_SLUG . '#cctec-public-signups' ) ) . '">' . esc_html__( 'Review the list', 'comms-church-pco-tec' ) . '</a></p></div>';
             }
+        }
+
+        $kept = (int) get_option( 'cctec_empty_reply' );
+        if ( $kept && current_user_can( 'manage_options' ) ) {
+            echo '<div class="notice notice-warning cctec-empty-reply"><p><strong>' . esc_html__( 'Planning Center sent back no events.', 'comms-church-pco-tec' ) . '</strong> '
+                . esc_html( sprintf(
+                    /* translators: %d: number of events */
+                    __( 'In case that\'s a mistake, the %d upcoming events on your site were left alone. Check that whoever connected this site can still see your events in Planning Center. If you really did clear them all, move the ones here to the Trash yourself.', 'comms-church-pco-tec' ), $kept
+                ) )
+                . ' <a href="' . esc_url( admin_url( 'edit.php?post_type=tribe_events' ) ) . '">' . esc_html__( 'See the events', 'comms-church-pco-tec' ) . '</a></p></div>';
         }
 
         $notice = get_transient( 'cctec_admin_notice' );
@@ -360,9 +367,9 @@ class CCTEC_Admin {
                             <td>
                                 <select id="cctec_conflict_strategy" name="cctec_conflict_strategy">
                                     <option value="pco_wins"    <?php selected( get_option( 'cctec_conflict_strategy', 'pco_wins' ), 'pco_wins' ); ?>><?php esc_html_e( 'PCO wins — always overwrite local edits', 'comms-church-pco-tec' ); ?></option>
-                                    <option value="manual_wins" <?php selected( get_option( 'cctec_conflict_strategy', 'pco_wins' ), 'manual_wins' ); ?>><?php esc_html_e( 'Manual wins — skip events that were edited in WP', 'comms-church-pco-tec' ); ?></option>
+                                    <option value="manual_wins" <?php selected( get_option( 'cctec_conflict_strategy', 'pco_wins' ), 'manual_wins' ); ?>><?php esc_html_e( 'Manual wins — keep events edited in WordPress', 'comms-church-pco-tec' ); ?></option>
                                 </select>
-                                <p class="description"><?php esc_html_e( 'When PCO changes an event that was also edited in WordPress, which version wins?', 'comms-church-pco-tec' ); ?></p>
+                                <p class="description"><?php esc_html_e( 'When PCO changes an event that was also edited in WordPress, which version wins? With Manual wins, an event you\'ve edited stops following Planning Center. To go back, open it and press Use Planning Center\'s Version.', 'comms-church-pco-tec' ); ?></p>
                             </td>
                         </tr>
                         <tr>
@@ -382,13 +389,6 @@ class CCTEC_Admin {
                                     <?php esc_html_e( 'Also publish events that aren\'t listed in Church Center', 'comms-church-pco-tec' ); ?>
                                 </label>
                                 <p class="description"><?php esc_html_e( 'Off: only events listed on your Church Center calendar come to your website, so staff meetings, private events and direct-link-only events stay private. Turn this on only if everything on your Planning Center calendar is fine to show publicly.', 'comms-church-pco-tec' ); ?></p>
-                            </td>
-                        </tr>
-                        <tr>
-                            <th><label for="cctec_sync_lookback_days"><?php esc_html_e( 'Past Days to Sync', 'comms-church-pco-tec' ); ?></label></th>
-                            <td>
-                                <input type="number" id="cctec_sync_lookback_days" name="cctec_sync_lookback_days" value="<?php echo esc_attr( get_option( 'cctec_sync_lookback_days', 0 ) ); ?>" min="0" max="365" style="width:80px"> <?php esc_html_e( 'days', 'comms-church-pco-tec' ); ?>
-                                <p class="description"><?php esc_html_e( '0 = future events only. Set higher to also pull past events (useful for on-demand archives).', 'comms-church-pco-tec' ); ?></p>
                             </td>
                         </tr>
                     </table>
@@ -551,64 +551,53 @@ class CCTEC_Admin {
         <?php
     }
 
-    // ── TEC event meta box ────────────────────────────────────────────────────
+    // ── Box on the event's edit screen ────────────────────────────────────────
 
-    /**
-     * Render a read-only PCO source info box on TEC event edit screens.
-     * Called from tribe_events_single_meta_details_section_start (TEC action).
-     */
-    public function maybe_render_pco_meta_box(): void {
-        global $post;
-        if ( ! $post || $post->post_type !== 'tribe_events' ) return;
-
-        $instance_id = get_post_meta( $post->ID, '_pco_instance_id', true );
-        if ( ! $instance_id ) return;
-
-        $event_id   = get_post_meta( $post->ID, '_pco_event_id',    true );
-        $updated_at = get_post_meta( $post->ID, '_pco_updated_at',  true );
-        $synced     = get_post_meta( $post->ID, '_pco_synced',      true );
-        $reg_url    = get_post_meta( $post->ID, '_pco_registration_url', true );
-        $min_price  = get_post_meta( $post->ID, '_pco_min_price',   true );
-        $strategy   = get_option( 'cctec_conflict_strategy', 'pco_wins' );
-        $manually   = get_post_meta( $post->ID, '_pco_manually_edited', true );
-
-        echo '<div class="cctec-event-meta-box">';
-        echo '<h4>' . esc_html__( 'Planning Center Source', 'comms-church-pco-tec' ) . '</h4>';
-        echo '<p><strong>' . esc_html__( 'PCO Event ID:', 'comms-church-pco-tec' ) . '</strong> ' . esc_html( $event_id ) . '</p>';
-        echo '<p><strong>' . esc_html__( 'PCO Instance ID:', 'comms-church-pco-tec' ) . '</strong> ' . esc_html( $instance_id ) . '</p>';
-        echo '<p><strong>' . esc_html__( 'PCO Updated At:', 'comms-church-pco-tec' ) . '</strong> ' . esc_html( $updated_at ) . '</p>';
-        if ( $synced ) {
-            echo '<p><strong>' . esc_html__( 'Last Synced:', 'comms-church-pco-tec' ) . '</strong> ' . esc_html( date_i18n( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $synced ) ) . '</p>';
-        }
-        if ( $reg_url ) {
-            echo '<p><strong>' . esc_html__( 'Registration URL:', 'comms-church-pco-tec' ) . '</strong> <a href="' . esc_url( $reg_url ) . '" target="_blank">' . esc_html( $reg_url ) . '</a></p>';
-        }
-        if ( $min_price !== '' && $min_price !== null ) {
-            echo '<p><strong>' . esc_html__( 'Starting Price:', 'comms-church-pco-tec' ) . '</strong> ' . esc_html( '$' . number_format( (float) $min_price, 2 ) ) . '</p>';
-        }
-
-        // Conflict flag
-        if ( $strategy === 'manual_wins' ) {
-            $nonce = wp_create_nonce( 'cctec_manually_edited_' . $post->ID );
-            echo '<p><label>';
-            echo '<input type="checkbox" name="cctec_manually_edited" value="1" ' . checked( $manually, '1', false ) . '> ';
-            echo esc_html__( 'This event was manually edited — skip during future syncs (Manual wins mode)', 'comms-church-pco-tec' );
-            echo '</label>';
-            echo '<input type="hidden" name="cctec_manually_edited_nonce" value="' . esc_attr( $nonce ) . '">';
-            echo '</p>';
-        }
-
-        echo '</div>';
+    public function add_event_box( \WP_Post $post ): void {
+        if ( ! get_post_meta( $post->ID, '_pco_synced', true ) ) return;
+        add_meta_box( 'cctec-event', __( 'Planning Center', 'comms-church-pco-tec' ), [ $this, 'render_event_box' ], 'tribe_events', 'side', 'high' );
     }
 
-    /**
-     * Save the "manually edited" flag when a TEC event is saved.
-     */
-    public function save_manually_edited_flag( int $post_id, \WP_Post $post ): void {
-        if ( ! isset( $_POST['cctec_manually_edited_nonce'] ) ) return;
-        if ( ! wp_verify_nonce( $_POST['cctec_manually_edited_nonce'], 'cctec_manually_edited_' . $post_id ) ) return;
-        if ( ! current_user_can( 'edit_post', $post_id ) ) return;
+    public function render_event_box( \WP_Post $post ): void {
+        $edited = CCTEC_Sync::edited_here( $post->ID );
+        $keeps  = get_option( 'cctec_conflict_strategy', 'pco_wins' ) === 'manual_wins';
+        $say    = fn( string $text ) => print( '<p>' . esc_html( $text ) . '</p>' );
 
-        update_post_meta( $post_id, '_pco_manually_edited', isset( $_POST['cctec_manually_edited'] ) ? '1' : '0' );
+        if ( ! $edited ) {
+            $say( $keeps
+                ? __( 'This event follows Planning Center. If you edit it here, your version stays and later Planning Center changes won\'t reach it.', 'comms-church-pco-tec' )
+                : __( 'This event follows Planning Center. Edits made here are replaced when it changes there.', 'comms-church-pco-tec' ) );
+        } elseif ( ! $keeps ) {
+            $say( __( 'This event was edited here. Your edits are replaced when it next changes in Planning Center.', 'comms-church-pco-tec' ) );
+        } else {
+            $say( __( 'This event was edited here, so syncs leave it alone.', 'comms-church-pco-tec' ) );
+            if ( get_post_meta( $post->ID, '_pco_held', true ) ) $say( __( 'It has changed in Planning Center since.', 'comms-church-pco-tec' ) );
+        }
+
+        $synced = (int) get_post_meta( $post->ID, '_pco_synced', true );
+        /* translators: %s: date and time */
+        $say( sprintf( __( 'Last updated from Planning Center: %s', 'comms-church-pco-tec' ), wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $synced ) ) );
+
+        // A link, because this box sits inside the editor's own form.
+        if ( $edited ) {
+            $url = wp_nonce_url( admin_url( 'admin-post.php?action=cctec_repull&post=' . $post->ID ), 'cctec_repull_' . $post->ID );
+            echo '<p><a class="button cctec-repull" href="' . esc_url( $url ) . '" onclick="return confirm(' . esc_attr( wp_json_encode( __( 'Replace the title, description, dates, location and image here with Planning Center\'s version?', 'comms-church-pco-tec' ) ) ) . ')">'
+                . esc_html__( 'Use Planning Center\'s Version', 'comms-church-pco-tec' ) . '</a></p>';
+        }
+    }
+
+    public function handle_repull(): void {
+        $post_id = absint( $_GET['post'] ?? 0 );
+        check_admin_referer( 'cctec_repull_' . $post_id );
+        if ( get_post_type( $post_id ) !== 'tribe_events' || ! current_user_can( 'edit_post', $post_id ) ) {
+            wp_die( esc_html__( 'You can\'t edit this event.', 'comms-church-pco-tec' ), 403 );
+        }
+
+        $done = ( new CCTEC_Sync() )->repull( $post_id );
+        set_transient( 'cctec_admin_notice', $done
+            ? [ 'type' => 'success', 'msg' => __( 'This event now matches Planning Center.', 'comms-church-pco-tec' ) ]
+            : [ 'type' => 'warning', 'msg' => __( 'Planning Center didn\'t send this event, so your version is unchanged. The event may be over or no longer listed there, or Planning Center may be unreachable.', 'comms-church-pco-tec' ) ], 60 );
+        wp_safe_redirect( get_edit_post_link( $post_id, 'raw' ) ?: admin_url( 'edit.php?post_type=tribe_events' ) );
+        exit;
     }
 }

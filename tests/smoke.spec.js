@@ -36,6 +36,11 @@ test.describe('The Events Calendar integration', () => {
     expect(data.events.length).toBeGreaterThanOrEqual(1);
     await page.goto(data.events[0].url);
     await expectClean(page);
+    // Planning Center's ID numbers belong on the edit screen, not here.
+    const workday = data.events.find((e) => e.title === 'Church Workday');
+    await page.goto(workday.url);
+    await expect(page.locator('body')).toContainText('Church Workday');
+    await expect(page.locator('body')).not.toContainText(/Planning Center Source|PCO Event ID/);
   });
 });
 
@@ -399,6 +404,51 @@ test.describe.serial('Connect to Planning Center', () => {
     await disconnect(page);
   });
 
+  test('Manual wins keeps an edited event, and one button goes back to Planning Center', async ({ page, request }) => {
+    const events = async (what = 'state') => (await request.get(`/?smoke_edits=${what}`)).json();
+    const setStrategy = async (value) => {
+      await page.goto(SETTINGS);
+      await page.locator('#cctec_conflict_strategy').selectOption(value);
+      await page.locator('#submit').evaluate((btn) => btn.form.requestSubmit(btn));
+      await expect(page.locator('#setting-error-settings_updated')).toBeVisible();
+    };
+    const openWorkday = async () => {
+      const { workday } = await events();
+      await page.goto(`/wp-admin/post.php?post=${workday.id}&action=edit`);
+      return page.locator('#cctec-event');
+    };
+
+    await connect(page, 'good');
+    await setStrategy('manual_wins');
+    // Nobody has edited anything: both follow Planning Center.
+    expect(await events('changed')).toMatchObject({ workday: { edited: false }, breakfast: { edited: false } });
+    await syncNow(page);
+    expect(await events()).toMatchObject({ workday: { edited: false, current: true }, breakfast: { edited: false, current: true } });
+    await expect(await openWorkday()).toContainText('This event follows Planning Center');
+    await expect(page.locator('.cctec-repull')).toHaveCount(0);
+
+    await events('edit');
+    await events('changed');
+    await syncNow(page);
+    expect(await events()).toMatchObject({
+      workday: { title: 'Workday, Bring Gloves', edited: true, current: false },
+      breakfast: { edited: false, current: true },
+    });
+
+    await expect(await openWorkday()).toContainText('It has changed in Planning Center since');
+    page.once('dialog', (dialog) => dialog.accept());
+    await press(page.locator('.cctec-repull'));
+    await expect(page.locator('#cctec-event')).toContainText('This event follows Planning Center', { timeout: 30_000 });
+    expect(await events()).toMatchObject({ workday: { title: 'Church Workday', edited: false, current: true } });
+
+    await setStrategy('pco_wins');
+    await events('edit');
+    await events('changed');
+    await syncNow(page);
+    expect((await events()).workday.title).toBe('Church Workday');
+    await disconnect(page);
+  });
+
   for (const [kind, label] of [['expired', 'has expired'], ['cutoff', 'was ended early']]) {
     test(`renews by itself when its access ${label}`, async ({ page }) => {
       await connect(page, kind);
@@ -500,6 +550,35 @@ test.describe.serial('Public signups', () => {
     expect((await run(page, { ids: all })).published).toEqual(['Family Camp', 'Past Picnic']);
     // Not chosen: even a past event comes off.
     expect((await run(page, { ids: ['901'], loose: true })).published).toEqual(['Family Camp']);
+  });
+
+  test('an empty reply leaves five or more events alone, and says so', async ({ page }) => {
+    const stock = (n) => Array(n).fill('Stock Event');
+    expect((await run(page, { ids: ['901'] })).published).toEqual(['Family Camp']);
+    // Family Camp and four more.
+    expect((await run(page, { stock: 4, empty: true })).published).toEqual(['Family Camp', ...stock(4)]);
+    const { html } = await run(page, { screen: true });
+    expect(html).toContain('cctec-empty-reply');
+    expect(html).toContain('the 5 upcoming events');
+    // A normal reply: what's gone from Planning Center goes, and so does the notice.
+    expect((await run(page, {})).published).toEqual(['Family Camp']);
+    expect((await run(page, { screen: true })).html).not.toContain('cctec-empty-reply');
+    // Four in all is few enough to believe.
+    expect((await run(page, { stock: 3, empty: true })).published).toEqual([]);
+    expect((await run(page, {})).published).toEqual(['Family Camp']);
+  });
+
+  test('Manual wins keeps an edited signup, until staff ask for the original', async ({ page }) => {
+    const mine = { strategy: 'manual_wins' };
+    expect(await run(page, { ...mine, ids: ['901'], name: 'Family Camp 2' })).toMatchObject({ camp: 'Family Camp 2', held: false });
+    expect(await run(page, { ...mine, name: 'Family Camp 3', edit: 'Our Camp' })).toMatchObject({ camp: 'Our Camp', held: true });
+    // Planning Center doesn't send it: nothing changes, and it's still protected.
+    expect(await run(page, { ...mine, ids: ['901'], stock: 4, empty: true, repull: true })).toMatchObject({ camp: 'Our Camp', repulled: false });
+    expect(await run(page, { ...mine, name: 'Family Camp 4' })).toMatchObject({ camp: 'Our Camp', held: true });
+    expect(await run(page, { ...mine, repull: true })).toMatchObject({ camp: 'Family Camp', repulled: true, held: false });
+    // PCO wins, the default, still replaces edits.
+    expect(await run(page, { name: 'Family Camp 5', edit: 'Our Camp' })).toMatchObject({ camp: 'Family Camp 5' });
+    expect((await run(page, {})).published).toEqual(['Family Camp']);
   });
 });
 
