@@ -670,10 +670,22 @@ test("places are read as names or addresses, and staff's own venue stays", async
       ['Main Campus - Room 101', ''],
       ['Ås Hall', ''],
       ['Gym - East', '12-14 Main St, Cedar Falls, PA 17000'],
-      ['Kirche', 'Hauptstrasse 5, 10115 Berlin'],
+      ['Kirche', 'Hauptstrasse 5'],
+      ['Grace Chapel', 'One Church Plaza, Cedar Falls'],
+      ['Annex - Building B, Room 3', ''],
     ],
     kept: true,
     removed: true,
     tries: 1,
   });
+});
+
+test('a Registrations outage costs no register link, price or staff edit', async ({ request }) => {
+  const edited = 'Workday, Bring Gloves';
+  const [before, during, stillOut, back, changed] = await (await request.get('/?smoke_outage=1')).json();
+  expect(before.slice(0, 2)).toEqual(['Church Workday', '777']);
+  expect(during).toEqual(['Church Workday', '777', '5']);
+  expect(stillOut).toEqual([edited, '777', '5']);
+  expect(back.slice(0, 2)).toEqual([edited, '777']);
+  expect(changed.slice(0, 2)).toEqual(['Church Workday', '777']);
 });

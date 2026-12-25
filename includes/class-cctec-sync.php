@@ -38,6 +38,7 @@
  *                                  "Manual wins" kept off an event edited here
  *  _pco_canceled          int      1 while Planning Center says this date is canceled
  *  _pco_venue_id          int      The venue the last sync gave the event, or 0 for none
+ *  _pco_signup_match      array    The matching signup's [ id, updated_at, link ] (calendar modes)
  *  _pco_prices_due        int      1 when the prices couldn't be read; the next sync tries again
  *  _pco_image_url         string   (written by CCTEC_Images)
  *  _pco_image_attachment_id int    (written by CCTEC_Images)
@@ -438,9 +439,16 @@ class CCTEC_Sync {
         $signup_parts = fn( ?array $signup ) => $signup
             ? [ $signup['id'], $signup['attributes']['updated_at'] ?? '', $this->signup_url( $signup['attributes'] ?? [] ) ]
             : [ '', '' ];
+        $match = $signup_parts( $matched_signup );
+        if ( $this->signups_unknown && $existing_id ) {
+            // Go by the signup this event had, so only a change in Calendar counts as one. An
+            // event from before 1.9.0 has none noted: keep its link, and look again next time.
+            $match = get_post_meta( $existing_id, '_pco_signup_match', true )
+                ?: [ '', 'unknown', (string) get_post_meta( $existing_id, '_pco_registration_url', true ) ];
+        }
         $fingerprint = $this->fingerprint( [
             $updated_at, $name, $description, $starts_at, $ends_at, $all_day, $pco_url,
-            $location, $canceled, ...$signup_parts( $matched_signup ),
+            $location, $canceled, ...$match,
         ] );
         // What versions before 1.9.0 stored for the same event.
         $before_190 = $this->fingerprint( [
@@ -455,8 +463,6 @@ class CCTEC_Sync {
                 $this->finish_unchanged( $existing_id, $name, $image_url, (int) ( $matched_signup['id'] ?? 0 ) );
                 return 'noop';
             }
-            // Without the signup there's no telling whether an edited event changed, so let it wait.
-            if ( $this->signups_unknown && self::edited_here( $existing_id ) ) return 'noop';
             if ( $this->edited_before_update( $existing_id, $before_190 ) ) return 'noop';
             if ( $this->keep_edits( $existing_id, $fingerprint ) ) return 'noop';
         }
@@ -465,9 +471,7 @@ class CCTEC_Sync {
         $venue_id = $place ? $this->get_or_create_venue( 'calendar_' . md5( strtolower( $location ) ), $place, $address ) : 0;
 
         // Registration match by event name. A canceled date has nothing to register for.
-        $reg_url = esc_url_raw( ( $matched_signup ? $this->signup_url( $matched_signup['attributes'] ?? [] ) : '' ) ?: $pco_url );
-        $keep_signup = $existing_id && $this->signups_unknown && ! $canceled;
-        if ( $keep_signup ) $reg_url = get_post_meta( $existing_id, '_pco_registration_url', true ) ?: $reg_url;
+        $reg_url = esc_url_raw( ( $match[2] ?? '' ) ?: $pco_url );
         if ( $canceled ) $reg_url = '';
 
         $event_args = array_merge( [
@@ -483,7 +487,12 @@ class CCTEC_Sync {
         if ( is_wp_error( $post_id ) ) return $post_id;
         $this->set_venue( $post_id, $venue_id, $force );
         $this->set_canceled( $post_id, $canceled );
-        if ( ! $keep_signup ) $this->write_prices( $post_id, $canceled ? 0 : (int) ( $matched_signup['id'] ?? 0 ) );
+        if ( $this->signups_unknown && ! $canceled ) {
+            update_post_meta( $post_id, '_pco_prices_due', 1 );
+        } else {
+            $this->write_prices( $post_id, $canceled ? 0 : (int) ( $matched_signup['id'] ?? 0 ) );
+        }
+        if ( ! $this->signups_unknown ) update_post_meta( $post_id, '_pco_signup_match', $match );
 
         update_post_meta( $post_id, '_pco_event_id',          $event_id );
         update_post_meta( $post_id, '_pco_instance_id',       $instance_id );
@@ -882,9 +891,10 @@ class CCTEC_Sync {
      */
     private function split_location( string $location ): array {
         $location = $this->one_line( $location );
-        // Only what reads as a street address is one: "Main Campus - Room 101" is all name.
+        // The address starts at a house number if there is one. Otherwise it's whatever has a
+        // number or comma, except a room or building: "Main Campus - Room 101" is all name.
         if ( preg_match( '/^(.+?)\s+-\s+(\d[\d-]*[A-Za-z]?\s.+)$/u', $location, $m )
-            || preg_match( '/^(.+?)\s+-\s+(.+,.*(?:\d{4}|,).*)$/u', $location, $m ) ) return [ $m[1], $m[2] ];
+            || preg_match( '/^(.+?)\s+-\s+(?![^,]*\b(?:room|rm|suite|ste|unit|floor|level|building|bldg|wing)\b)(.*[\d,].*)$/iu', $location, $m ) ) return [ $m[1], $m[2] ];
         // A street address with no name: call the place by its street.
         if ( preg_match( '/^(\d+\s[^,]+),/', $location, $m ) ) return [ $m[1], $location ];
         return [ $location, '' ];
