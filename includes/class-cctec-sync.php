@@ -37,7 +37,7 @@
  *  _pco_held              string   Fingerprint of a newer Planning Center version that
  *                                  "Manual wins" kept off an event edited here
  *  _pco_canceled          int      1 while Planning Center says this date is canceled
- *  _pco_venue_id          int      The venue the last sync gave the event
+ *  _pco_venue_id          int      The venue the last sync gave the event, or 0 for none
  *  _pco_prices_due        int      1 when the prices couldn't be read; the next sync tries again
  *  _pco_image_url         string   (written by CCTEC_Images)
  *  _pco_image_attachment_id int    (written by CCTEC_Images)
@@ -49,6 +49,7 @@ class CCTEC_Sync {
     private CCTEC_API $api;
     private int $copies_trashed = 0;
     private array $tickets = []; // signup ID => ticket data, for one sync
+    private bool $signups_unknown = false; // Registrations didn't answer, and there's no saved copy
 
     const LOG_OPTION      = 'cctec_sync_log';
     const LOG_MAX_LINES   = 200;
@@ -105,6 +106,11 @@ class CCTEC_Sync {
         }
     }
 
+    /** Keep a sync that runs past the lock's 15 minutes from being joined by a second one. */
+    private function hold_lock(): void {
+        if ( (int) get_option( 'cctec_sync.lock' ) < time() - MINUTE_IN_SECONDS ) update_option( 'cctec_sync.lock', time(), false );
+    }
+
     private function run_locked( bool $force ): array {
         // A first sync (or the first after an upgrade adds a new fingerprint field)
         // writes every event and can run well past a host's 30s default.
@@ -113,6 +119,7 @@ class CCTEC_Sync {
         $source = get_option( 'cctec_sync_source', 'registrations_only' );
         $this->copies_trashed = 0;
         $this->tickets        = [];
+        $this->signups_unknown = false;
         $this->api->patient   = true;
         $this->log( 'info', "Sync started (mode: {$source}, force: " . ( $force ? 'yes' : 'no' ) . ').' );
         $stats = [ 'created' => 0, 'updated' => 0, 'deleted' => 0, 'errors' => 0 ];
@@ -186,6 +193,7 @@ class CCTEC_Sync {
         $synced_keys = [];
         $waiting     = 0;
         foreach ( $signups as $signup ) {
+            $this->hold_lock();
             if ( ! self::is_public( $signup, $public ) ) {
                 $waiting++;
                 $synced_keys[] = 'signup_' . ( $signup['id'] ?? '' ); // still in Planning Center, so not stale
@@ -226,7 +234,9 @@ class CCTEC_Sync {
             if ( is_wp_error( $signup_map ) ) {
                 $this->log( 'error', 'Failed to fetch signups, so register links were left as they were: ' . $signup_map->get_error_message() );
                 $stats['errors']++;
-                $signup_map = (array) get_option( 'cctec_last_signups', [] );
+                $signup_map = get_option( 'cctec_last_signups' );
+                $this->signups_unknown = ! is_array( $signup_map );
+                $signup_map = $this->signups_unknown ? [] : $signup_map;
             } else {
                 update_option( 'cctec_last_signups', $signup_map, false );
             }
@@ -275,6 +285,7 @@ class CCTEC_Sync {
             );
 
             foreach ( $event_instances as $idx => $instance ) {
+                $this->hold_lock();
                 $result = $this->upsert_instance( $instance, $signup_map, $force, $is_recurring, $idx );
                 $this->tally( $result, $stats );
                 $stats['deleted'] += $this->trash_copies( '_pco_instance_id', (string) ( $instance['id'] ?? '' ) );
@@ -444,6 +455,8 @@ class CCTEC_Sync {
                 $this->finish_unchanged( $existing_id, $name, $image_url, (int) ( $matched_signup['id'] ?? 0 ) );
                 return 'noop';
             }
+            // Without the signup there's no telling whether an edited event changed, so let it wait.
+            if ( $this->signups_unknown && self::edited_here( $existing_id ) ) return 'noop';
             if ( $this->edited_before_update( $existing_id, $before_190 ) ) return 'noop';
             if ( $this->keep_edits( $existing_id, $fingerprint ) ) return 'noop';
         }
@@ -453,6 +466,8 @@ class CCTEC_Sync {
 
         // Registration match by event name. A canceled date has nothing to register for.
         $reg_url = esc_url_raw( ( $matched_signup ? $this->signup_url( $matched_signup['attributes'] ?? [] ) : '' ) ?: $pco_url );
+        $keep_signup = $existing_id && $this->signups_unknown && ! $canceled;
+        if ( $keep_signup ) $reg_url = get_post_meta( $existing_id, '_pco_registration_url', true ) ?: $reg_url;
         if ( $canceled ) $reg_url = '';
 
         $event_args = array_merge( [
@@ -468,7 +483,7 @@ class CCTEC_Sync {
         if ( is_wp_error( $post_id ) ) return $post_id;
         $this->set_venue( $post_id, $venue_id, $force );
         $this->set_canceled( $post_id, $canceled );
-        $this->write_prices( $post_id, $canceled ? 0 : (int) ( $matched_signup['id'] ?? 0 ) );
+        if ( ! $keep_signup ) $this->write_prices( $post_id, $canceled ? 0 : (int) ( $matched_signup['id'] ?? 0 ) );
 
         update_post_meta( $post_id, '_pco_event_id',          $event_id );
         update_post_meta( $post_id, '_pco_instance_id',       $instance_id );
@@ -533,7 +548,7 @@ class CCTEC_Sync {
      */
     private function finish_unchanged( int $post_id, string $name, ?string $image_url, int $signup_id ): void {
         if ( get_option( 'cctec_conflict_strategy', 'pco_wins' ) === 'manual_wins' && self::edited_here( $post_id ) ) return;
-        if ( get_post_meta( $post_id, '_pco_prices_due', true ) ) $this->write_prices( $post_id, $signup_id );
+        if ( ! $this->signups_unknown && get_post_meta( $post_id, '_pco_prices_due', true ) ) $this->write_prices( $post_id, $signup_id );
         $this->maybe_sideload_image( $post_id, $name, $image_url );
     }
 
@@ -866,16 +881,22 @@ class CCTEC_Sync {
      * @return array{0:string,1:string} name, address
      */
     private function split_location( string $location ): array {
-        $location = trim( preg_replace( '/\s*\R+\s*/', ', ', $location ) );
-        if ( preg_match( '/^(.+?)\s+-\s+(.*(?:\d|,).*)$/', $location, $m ) ) return [ $m[1], $m[2] ];
+        $location = $this->one_line( $location );
+        // Only what reads as a street address is one: "Main Campus - Room 101" is all name.
+        if ( preg_match( '/^(.+?)\s+-\s+(\d[\d-]*[A-Za-z]?\s.+)$/u', $location, $m )
+            || preg_match( '/^(.+?)\s+-\s+(.+,.*(?:\d{4}|,).*)$/u', $location, $m ) ) return [ $m[1], $m[2] ];
         // A street address with no name: call the place by its street.
         if ( preg_match( '/^(\d+\s[^,]+),/', $location, $m ) ) return [ $m[1], $location ];
         return [ $location, '' ];
     }
 
+    private function one_line( string $text ): string {
+        return trim( preg_replace( '/\s*\R+\s*/u', ', ', trim( $text ) ) ?? $text );
+    }
+
     /** One line of address as The Events Calendar's fields. One it can't read stays whole. */
     private function address_fields( string $address ): array {
-        $address = trim( preg_replace( '/\s*\R+\s*/', ', ', $address ) );
+        $address = $this->one_line( $address );
         if ( ! preg_match( '/^(.+), ([^,]+), ([A-Z]{2}),? (\d{5}(?:-\d{4})?)(?:, (?:USA|US|United States))?$/', $address, $m ) ) {
             return [ 'Address' => $address ];
         }
@@ -923,15 +944,17 @@ class CCTEC_Sync {
      */
     private function set_venue( int $post_id, int $venue_id, bool $force ): void {
         $current = (int) get_post_meta( $post_id, '_EventVenueID', true );
-        $ours    = metadata_exists( 'post', $post_id, '_pco_venue_id' ) || get_post_meta( $current, '_pco_location_id', true );
-        if ( $current && ! $ours && ! $force ) return;
-        if ( $venue_id ) {
+        // Versions before 1.9.0 didn't note which venue they gave, only which venues they made.
+        $ours    = metadata_exists( 'post', $post_id, '_pco_venue_id' )
+            ? '0' !== (string) get_post_meta( $post_id, '_pco_venue_id', true )
+            : (bool) get_post_meta( $current, '_pco_location_id', true );
+        if ( $venue_id && ( ! $current || $ours || $force ) ) {
             update_post_meta( $post_id, '_EventVenueID', $venue_id );
             update_post_meta( $post_id, '_pco_venue_id', $venue_id );
-        } elseif ( $current && $ours ) {
-            delete_post_meta( $post_id, '_EventVenueID' );
-            delete_post_meta( $post_id, '_pco_venue_id' );
+            return;
         }
+        if ( ! $venue_id && $current && $ours ) delete_post_meta( $post_id, '_EventVenueID' );
+        update_post_meta( $post_id, '_pco_venue_id', 0 );
     }
 
     // ── Date helpers ──────────────────────────────────────────────────────────

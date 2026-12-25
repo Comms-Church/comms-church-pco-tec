@@ -105,7 +105,8 @@ test.describe('PCO sync (mocked Planning Center)', () => {
     expect(await (await request.get('/?smoke_edits=busy')).json()).toMatchObject({ busy: true, created: 0 });
   });
 
-  // One of the blueprint's syncs runs while Registrations is down: the link has to survive it.
+  // Two of the blueprint's syncs run while Registrations is down, the second with no saved
+  // signups to fall back on: the link has to survive both.
   test('a matched signup links to its Church Center event page, not the login-gated form', async ({ request }) => {
     const res = await request.get('/wp-json/tribe/events/v1/events?per_page=50');
     expect(res.status()).toBe(200);
@@ -660,5 +661,19 @@ test('an event card or button disappears when its event is hidden', async ({ req
 test('each event gets its own photo, and a re-signed link is still the same photo', async ({ request }) => {
   expect(await (await request.get('/?smoke_photos=1')).json()).toEqual({
     own: true, shared: true, downloads: 2, resigned: false, changed: true,
+  });
+});
+
+test("places are read as names or addresses, and staff's own venue stays", async ({ request }) => {
+  expect(await (await request.get('/?smoke_places=1')).json()).toEqual({
+    read: [
+      ['Main Campus - Room 101', ''],
+      ['Ås Hall', ''],
+      ['Gym - East', '12-14 Main St, Cedar Falls, PA 17000'],
+      ['Kirche', 'Hauptstrasse 5, 10115 Berlin'],
+    ],
+    kept: true,
+    removed: true,
+    tries: 1,
   });
 });

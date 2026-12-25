@@ -25,6 +25,9 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 
 class CCTEC_Images {
 
+    /** Photos that wouldn't download, so the other dates of the same event don't each try again. */
+    private static array $failed = [];
+
     /**
      * Make $image_url the featured image of $post_id, only if changed.
      *
@@ -46,6 +49,8 @@ class CCTEC_Images {
                 delete_post_meta( $post_id, '_pco_image_url' );
                 delete_post_meta( $post_id, '_pco_image_attachment_id' );
                 self::delete_unused( $old_id );
+            } elseif ( '' === get_post_meta( $post_id, '_pco_image_url', true ) ) {
+                delete_post_meta( $post_id, '_pco_image_url' ); // repull()'s blank: a photo chosen here later stays
             }
             return false;
         }
@@ -99,7 +104,9 @@ class CCTEC_Images {
         require_once ABSPATH . 'wp-admin/includes/file.php';
         require_once ABSPATH . 'wp-admin/includes/image.php';
 
-        $file = download_url( $image_url );
+        if ( isset( self::$failed[ $source ] ) ) return 0;
+
+        $file = download_url( $image_url, 30 );
         $id   = $file;
         if ( ! is_wp_error( $file ) ) {
             $types = [ 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp' ];
@@ -112,6 +119,7 @@ class CCTEC_Images {
         }
 
         if ( is_wp_error( $id ) ) {
+            self::$failed[ $source ] = true;
             error_log( sprintf( 'CCTEC_Images: download failed for post %d (%s) — %s', $post_id, $source, $id->get_error_message() ) );
             return 0;
         }
