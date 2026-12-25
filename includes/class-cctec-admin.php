@@ -78,9 +78,6 @@ class CCTEC_Admin {
         // ── Sync source ──────────────────────────────────────────────────
         register_setting( self::OPTION_GROUP, 'cctec_sync_source', [ 'sanitize_callback' => [ $this, 'sanitize_sync_source' ] ] );
 
-        // ── Registrations ────────────────────────────────────────────────
-        register_setting( self::OPTION_GROUP, 'cctec_pull_registrations', [ 'sanitize_callback' => 'sanitize_text_field' ] );
-
         // ── Cache ────────────────────────────────────────────────────────
         register_setting( self::OPTION_GROUP, 'cctec_cache_ttl', [
             'sanitize_callback' => function( $v ) { return max( 60, intval( $v ) ); },
@@ -411,12 +408,12 @@ class CCTEC_Admin {
                                 <label style="display:block;margin-bottom:8px">
                                     <input type="radio" name="cctec_sync_source" value="calendar_all" <?php checked( $source, 'calendar_all' ); ?>>
                                     <strong><?php esc_html_e( 'All Calendar Events', 'comms-church-pco-tec' ); ?></strong>
-                                    — <?php esc_html_e( 'Sync future events listed on your Church Center calendar, including recurring series. Registration data can be attached where a matching Signup name is found. Recommended for most churches.', 'comms-church-pco-tec' ); ?>
+                                    — <?php esc_html_e( 'Sync future events listed on your Church Center calendar, including recurring series. An event with its own register link in Planning Center gets a register button. Recommended for most churches.', 'comms-church-pco-tec' ); ?>
                                 </label>
                                 <label style="display:block">
                                     <input type="radio" name="cctec_sync_source" value="both" <?php checked( $source, 'both' ); ?>>
                                     <strong><?php esc_html_e( 'Both', 'comms-church-pco-tec' ); ?></strong>
-                                    — <?php esc_html_e( 'All calendar events synced, and registration data is always attempted for every event regardless of name match.', 'comms-church-pco-tec' ); ?>
+                                    — <?php esc_html_e( 'All Calendar Events, plus the register link and ticket prices of the signup with the same name. Prices show on the [pco_event_card] shortcode.', 'comms-church-pco-tec' ); ?>
                                 </label>
                             </td>
                         </tr>

@@ -41,11 +41,11 @@ After the first install, the plugin checks GitHub for new releases automatically
 
 ## API Credentials
 
-New sites connect with the button (below). Older sites may still use a Personal Access Token: create one at [api.planningcenteronline.com/oauth/applications](https://api.planningcenteronline.com/oauth/applications). Both the Calendar and Registrations modules use the same App ID / Secret pair. Required scopes: **Calendar** (read), **Registrations** (read, only if "Pull Registrations" is enabled).
+New sites connect with the button (below). Older sites may still use a Personal Access Token: create one at [api.planningcenteronline.com/oauth/applications](https://api.planningcenteronline.com/oauth/applications). Both the Calendar and Registrations modules use the same App ID / Secret pair. Required scopes: **Calendar** (read), **Registrations** (read, for every Sync Source but All Calendar Events).
 
 ## Connecting to Planning Center
 
-In **Settings → PCO Events Sync**, click **Connect to Planning Center** and sign in as someone who can see the church's Calendar (and Registrations, if "Pull Registrations" is on) in Planning Center. Planning Center hands the approval to `https://comms.church/pco-connect/`, which shows the church's website address and sends it back when they click Connect.
+In **Settings → PCO Events Sync**, click **Connect to Planning Center** and sign in as someone who can see the church's Calendar (and Registrations, unless Sync Source is All Calendar Events) in Planning Center. Planning Center hands the approval to `https://comms.church/pco-connect/`, which shows the church's website address and sends it back when they click Connect.
 
 - The connection uses that person's access. If they leave or lose access, a warning shows across wp-admin until someone reconnects. Nothing on the public site breaks; it shows the last good data or nothing.
 - Access renews on its own. Tokens are stored encrypted (key from the site's `AUTH_KEY` salt) and never leave the site. There's no app secret: the Comms.Church app is a public OAuth app using PKCE.
@@ -67,7 +67,6 @@ In **Settings → PCO Events Sync**, click **Connect to Planning Center** and si
 | Conflict Strategy | PCO wins | When a WP-edited event changes in PCO: overwrite it, or keep the edits (see below) |
 | Delete Removed Events | On | Trash upcoming and undated events that disappear from Planning Center. Past events stay. If Planning Center sends back nothing at all, five or more upcoming events are left alone and a notice asks the church to check |
 | Hidden Events | Off | Also publish events that aren't listed in Church Center. Off: only events listed on the Church Center calendar are synced, and any already on the site are trashed when they stop being listed (even with Delete Removed Events off) |
-| Pull Registrations | Off | Match events to PCO Signups by name; attach URL + pricing |
 | API Cache TTL | 300s | How long raw PCO API pages are cached between syncs |
 
 ## Staff edits
@@ -91,7 +90,8 @@ Synced events are public posts, so the plugin publishes only what the church alr
 - **Calendar:** only events listed on the Church Center calendar. Events set to "Not available on Church Center" (staff meetings, private events) or "Direct link only" are skipped, unless the church turns on **Hidden Events**. If Planning Center ever stops saying which events are listed, the sync stops and changes nothing rather than guessing.
 - **Registrations:** Planning Center's API doesn't say which signups are hidden from Church Center, so Registrations mode publishes only the signups, or categories of signups, ticked under **Public Signups**. New signups wait until they're chosen. Unticking one moves its event to the Trash at the next sync. A site updating from 1.6.0 or earlier starts with the signups already on its calendar ticked, and a notice asks the church to review them.
 - **Extra copies:** versions up to 1.6.0 could publish the same signup or past event again at every sync. The first syncs after updating keep the original and move identical copies to the Trash.
-- **Pull Registrations** (Calendar mode) adds a register link and prices to a listed calendar event when a signup has the same name, whether or not that signup is hidden in Church Center.
+- **Both** adds a register link and prices to a listed calendar event when a signup has the same name, whether or not that signup is hidden in Church Center. All Calendar Events uses only the register link on the calendar event itself, and has no prices.
+- **Switching Sync Source** brings the same events in from the other side of Planning Center. The next sync moves the old copy to the Trash when the title and start match (not one edited under Manual wins). Events only the old source had stay on the site but no longer update.
 - No people, attendee or contact details are read.
 
 ## Post Meta Written to TEC Events
