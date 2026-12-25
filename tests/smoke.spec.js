@@ -595,6 +595,12 @@ test.describe.serial('Public signups', () => {
     expect((await run(page, {})).published).toEqual(['Family Camp']);
   });
 
+  test('switching Sync Source leaves one copy of an event', async ({ page }) => {
+    // Same title and start as the signup's event: gone. On another day: a different event.
+    expect(await run(page, { ids: ['901'], twins: true })).toMatchObject({ twins: ['other_day'], published: ['Family Camp'] });
+    expect(await run(page, { twins: true, strategy: 'manual_wins' })).toMatchObject({ twins: ['edited', 'other_day'], published: ['Family Camp'] });
+  });
+
   test('Manual wins keeps an edited signup, until staff ask for the original', async ({ page }) => {
     const mine = { strategy: 'manual_wins' };
     expect(await run(page, { ...mine, ids: ['901'], name: 'Family Camp 2' })).toMatchObject({ camp: 'Family Camp 2', held: false });

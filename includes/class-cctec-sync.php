@@ -9,10 +9,10 @@
  *                       site: the API doesn't say which ones are hidden.
  *
  *   calendar_all        Pull every future event instance from the Calendar API.
- *                       Registration data is attached where a signup name matches.
+ *                       An event's own register link comes along.
  *
- *   both                Same as calendar_all; registration data is always
- *                       attempted for every event.
+ *   both                Same as calendar_all, plus the register link and prices
+ *                       of the signup with the same name.
  *
  * Recurring events: PCO returns one event_instance per occurrence sharing the
  * same parent event_id. Instances are grouped, sorted chronologically, then
@@ -202,6 +202,7 @@ class CCTEC_Sync {
         }
 
         $this->delete_stale( $synced_keys, '_pco_signup_id', ! $signups, $stats );
+        $stats['deleted'] += $this->trash_twins( '_pco_registration_id', '_pco_instance_id' );
     }
 
     // ── Calendar mode ─────────────────────────────────────────────────────────
@@ -282,6 +283,7 @@ class CCTEC_Sync {
         }
 
         $this->delete_stale( $synced_ids, '_pco_instance_id', ! $instances, $stats );
+        $stats['deleted'] += $this->trash_twins( '_pco_instance_id', '_pco_registration_id' );
     }
 
     // ── Registrations upsert ──────────────────────────────────────────────────
@@ -738,6 +740,31 @@ class CCTEC_Sync {
             $trashed++;
         }
         if ( $trashed ) $this->log( 'info', "Trashed {$trashed} extra copies of post {$keep}." );
+        return $trashed;
+    }
+
+    /**
+     * After a church switches Sync Source, the same event comes in again from the other side of
+     * Planning Center. Trash the old source's copy when this source published one with the same
+     * title and start. Anything only the old source had stays, and so does an edited copy under
+     * "Manual wins".
+     */
+    private function trash_twins( string $our_key, string $old_key ): int {
+        $ours = $this->event_ids( $our_key, null, true );
+        $old  = array_diff( $this->event_ids( $old_key, null, true ), $ours );
+        if ( ! $old ) return 0;
+
+        $same = fn( int $id ) => html_entity_decode( (string) get_post_field( 'post_title', $id ), ENT_QUOTES )
+            . '|' . get_post_meta( $id, '_EventStartDate', true );
+        $kept    = array_flip( array_map( $same, $ours ) );
+        $manual  = get_option( 'cctec_conflict_strategy', 'pco_wins' ) === 'manual_wins';
+        $trashed = 0;
+        foreach ( $old as $post_id ) {
+            if ( ! isset( $kept[ $same( $post_id ) ] ) || ( $manual && self::edited_here( $post_id ) ) ) continue;
+            wp_trash_post( $post_id );
+            $this->log( 'info', "Trashed post {$post_id}: the same event now comes from the new Sync Source." );
+            $trashed++;
+        }
         return $trashed;
     }
 
