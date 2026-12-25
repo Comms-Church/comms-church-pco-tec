@@ -79,6 +79,33 @@ test.describe('PCO sync (mocked Planning Center)', () => {
     expect(byTitle('Leadership Prayer Breakfast').start_date).toMatch(/ 08:00:00$/);
   });
 
+  test('an all-day event is marked all day, at the place Planning Center gives', async ({ request }) => {
+    const events = (await (await request.get('/wp-json/tribe/events/v1/events?per_page=50')).json()).events;
+    const workday = events.find((e) => e.title === 'Church Workday');
+    expect(workday.all_day).toBe(true);
+    expect(workday.venue).toMatchObject({ venue: 'Fellowship Hall', address: '12 Main St', city: 'Cedar Falls', zip: '17000' });
+  });
+
+  test('a canceled date shows its own name, its public time and "Canceled", with nothing to register for', async ({ page, request }) => {
+    const events = (await (await request.get('/wp-json/tribe/events/v1/events?per_page=50')).json()).events;
+    const picnic = events.find((e) => e.title === 'Picnic at the Lake');
+    expect(picnic.start_date).toMatch(/ 12:00:00$/);
+    expect(picnic.end_date).toMatch(/ 14:00:00$/);
+    await page.goto(picnic.url);
+    await expect(page.locator('body')).toContainText('Canceled');
+    await expect(page.locator('.cctec-single-register')).toHaveCount(0);
+  });
+
+  test("an event card shows the church's local time", async ({ request }) => {
+    const { breakfast } = await (await request.get('/?smoke_edits=state')).json();
+    expect(breakfast.card).toContain('8:00 am – 9:00 am');
+  });
+
+  test('a second sync waits its turn', async ({ request }) => {
+    expect(await (await request.get('/?smoke_edits=busy')).json()).toMatchObject({ busy: true, created: 0 });
+  });
+
+  // One of the blueprint's syncs runs while Registrations is down: the link has to survive it.
   test('a matched signup links to its Church Center event page, not the login-gated form', async ({ request }) => {
     const res = await request.get('/wp-json/tribe/events/v1/events?per_page=50');
     expect(res.status()).toBe(200);

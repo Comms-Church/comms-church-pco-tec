@@ -237,6 +237,7 @@ class CCTEC_OAuth {
         delete_option( 'cctec_app_id' );
         delete_option( 'cctec_secret' );
         CCTEC_Cache::flush_all(); // It may be another church's data.
+        delete_option( 'cctec_last_signups' );
         $this->done( 'success', __( 'Planning Center is connected.', 'comms-church-pco-tec' ) );
     }
 

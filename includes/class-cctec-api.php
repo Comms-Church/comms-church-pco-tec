@@ -3,7 +3,7 @@
  * CCTEC_API
  *
  * Authenticated client for two Planning Center API modules:
- *   • Calendar v2  — events, event instances, resource bookings, locations
+ *   • Calendar v2  — event instances and their events
  *   • Registrations v2 — signups matched to calendar events (optional)
  *
  * Both APIs share one login: the "Connect to Planning Center" connection
@@ -19,6 +19,9 @@ class CCTEC_API {
     private string $app_id;
     private string $secret;
     private string $bearer;
+
+    /** Wait and try again when Planning Center says "too many requests". On during a sync. */
+    public bool $patient = false;
 
     /** @param string $bearer  Use this access token instead of the site's own login. */
     public function __construct( string $bearer = '' ) {
@@ -76,7 +79,7 @@ class CCTEC_API {
     /**
      * Authenticated GET against any PCO API base URL.
      */
-    private function get( string $base, string $endpoint, array $params = [], bool $renewed = false ) {
+    private function get( string $base, string $endpoint, array $params = [], bool $renewed = false, int $waits = 0 ) {
         if ( $this->bearer === '' && ! $this->is_configured() ) {
             return new WP_Error(
                 'cctec_not_configured',
@@ -102,6 +105,12 @@ class CCTEC_API {
         $code = wp_remote_retrieve_response_code( $response );
         $body = json_decode( wp_remote_retrieve_body( $response ), true );
 
+        // 100 requests per 20 seconds is the usual limit; Retry-After says how long is left.
+        if ( $code === 429 && $this->patient && $waits < 3 ) {
+            sleep( min( 30, max( 1, (int) wp_remote_retrieve_header( $response, 'retry-after' ) ) ) );
+            return $this->get( $base, $endpoint, $params, $renewed, $waits + 1 );
+        }
+
         if ( $code !== 200 ) {
             $msg = $body['errors'][0]['detail']
                 ?? $body['errors'][0]['title']
@@ -116,7 +125,7 @@ class CCTEC_API {
                 );
             } elseif ( $code === 401 && ! $renewed && $this->bearer === '' && CCTEC_OAuth::status() === 'connected' ) {
                 // Planning Center can end a token early; a new one may still work.
-                return $this->get( $base, $endpoint, $params, true );
+                return $this->get( $base, $endpoint, $params, true, $waits );
             }
             return new WP_Error( 'cctec_api_error', $msg, [ 'status' => $code ] );
         }
@@ -126,29 +135,15 @@ class CCTEC_API {
 
     // ── Calendar v2 endpoints ─────────────────────────────────────────────────
 
-    public function get_events( array $args = [] ): array|WP_Error {
-        $defaults = [
-            'per_page' => 100,
-            'include'  => 'event_instances,event_times,location,tags',
-        ];
-        return $this->get( self::CALENDAR_BASE, '/events', wp_parse_args( $args, $defaults ) );
-    }
-
     public function get_event( $id ): array|WP_Error {
-        return $this->get( self::CALENDAR_BASE, '/events/' . intval( $id ), [
-            'include' => 'event_instances,event_times,location,tags',
-        ] );
-    }
-
-    public function get_event_instances( $event_id, array $args = [] ): array|WP_Error {
-        return $this->get( self::CALENDAR_BASE, '/events/' . intval( $event_id ) . '/event_instances',
-            wp_parse_args( $args, [ 'per_page' => 50 ] )
-        );
+        return $this->get( self::CALENDAR_BASE, '/events/' . intval( $id ) );
     }
 
     /**
      * Fetch all future event_instances, paginated. Used for Calendar and Both modes.
-     * Builds included index once per page to avoid memory explosion.
+     *
+     * Sorted, so an event added while the pages load is less likely to shift the rest,
+     * and keyed by ID, so one that does turn up twice can't hide one that was missed.
      *
      * Returns WP_Error if any page fails or the feed is larger than the safety cap.
      * A partial list must never reach the sync: anything missing from it gets trashed.
@@ -167,8 +162,9 @@ class CCTEC_API {
             $params = [
                 'per_page' => $per,
                 'offset'   => $offset,
-                'include'  => 'event,location',
+                'include'  => 'event',
                 'filter'   => 'future',
+                'order'    => 'starts_at',
             ];
 
             $body = $this->get( self::CALENDAR_BASE, '/event_instances', $params );
@@ -178,22 +174,17 @@ class CCTEC_API {
             $included = $body['included'] ?? [];
             $total    = $body['meta']['total_count'] ?? count( $data );
 
-            // Build included index ONCE per page, attach reference to each instance.
-            // Do NOT call index_included() inside the loop — that duplicates the full
-            // included blob onto every instance and exhausts PHP memory on large calendars.
-            $included_index = $this->index_included( $included );
-            foreach ( $data as &$instance ) {
-                $instance['_included'] = $included_index;
+            $events = $this->build_map( $included, 'Event' );
+            foreach ( $data as $instance ) {
+                $instance['_event'] = $events[ $instance['relationships']['event']['data']['id'] ?? '' ] ?? null;
+                $results[ $instance['id'] ] = $instance;
             }
-            unset( $instance, $included_index );
-
-            $results = array_merge( $results, $data );
             $offset += $per;
             $page++;
 
-        } while ( $data && count( $results ) < $total && $page < $max_pages );
+        } while ( $data && $offset < $total && $page < $max_pages );
 
-        return $this->complete_or_error( $results, $total );
+        return $this->complete_or_error( array_values( $results ), $total );
     }
 
     /**
@@ -246,16 +237,16 @@ class CCTEC_API {
                     $signup['_categories'][ (string) $rel['id'] ] = $category_map[ $rel['id'] ]['attributes']['name'] ?? '';
                 }
 
-                $results[] = $signup;
+                $results[ $signup['id'] ] = $signup;
             }
             unset( $signup );
 
             $offset += $per;
             $page++;
 
-        } while ( $data && count( $results ) < $total && $page < $max_pages );
+        } while ( $data && $offset < $total && $page < $max_pages );
 
-        return $this->complete_or_error( $results, $total );
+        return $this->complete_or_error( array_values( $results ), $total );
     }
 
     private function complete_or_error( array $results, int $total ): array|WP_Error {
@@ -283,17 +274,7 @@ class CCTEC_API {
         return $map;
     }
 
-    public function get_locations( array $args = [] ): array|WP_Error {
-        return $this->get( self::CALENDAR_BASE, '/locations', wp_parse_args( $args, [ 'per_page' => 100 ] ) );
-    }
-
     // ── Registrations v2 endpoints ────────────────────────────────────────────
-
-    public function get_signups( array $args = [] ): array|WP_Error {
-        return $this->get( self::REGISTRATIONS_BASE, '/signups',
-            wp_parse_args( $args, [ 'per_page' => 100, 'filter' => 'unarchived' ] )
-        );
-    }
 
     public function get_signup( int $signup_id ): array|WP_Error {
         return $this->get( self::REGISTRATIONS_BASE, '/signups/' . $signup_id, [
@@ -308,32 +289,20 @@ class CCTEC_API {
         );
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
-
     /**
-     * Build a keyed map of included resources by type+id for O(1) lookups.
-     * e.g. $map['Event']['12345'] = [ 'id'=>..., 'attributes'=>... ]
+     * Every open signup by its name in lower case, cut down to what a calendar event uses.
+     *
+     * @return array|WP_Error
      */
-    public function index_included( array $included ): array {
-        $map = [];
-        foreach ( $included as $resource ) {
-            $type = $resource['type'] ?? '';
-            $id   = $resource['id']   ?? '';
-            if ( $type && $id ) {
-                $map[ $type ][ $id ] = $resource;
-            }
-        }
-        return $map;
-    }
+    public function get_signups_by_name(): array|WP_Error {
+        $signups = $this->get_all_registration_instances();
+        if ( is_wp_error( $signups ) ) return $signups;
 
-    public function get_signups_by_name(): array {
-        $body = $this->get_signups();
-        if ( is_wp_error( $body ) ) return [];
-
-        $map = [];
-        foreach ( $body['data'] ?? [] as $signup ) {
+        $map  = [];
+        $keep = array_flip( [ 'name', 'updated_at', 'new_registration_url', 'registration_url', 'public_url' ] );
+        foreach ( $signups as $signup ) {
             $name = strtolower( trim( $signup['attributes']['name'] ?? '' ) );
-            if ( $name ) $map[ $name ] = $signup;
+            if ( $name ) $map[ $name ] = [ 'id' => $signup['id'], 'attributes' => array_intersect_key( $signup['attributes'], $keep ) ];
         }
         return $map;
     }

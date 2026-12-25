@@ -123,11 +123,11 @@ class CCTEC_Admin {
         if ( $action === 'sync_now' ) {
             $sync  = new CCTEC_Sync();
             $stats = $sync->run( isset( $_POST['cctec_force'] ) );
-            $msg   = sprintf(
+            $msg   = ! empty( $stats['busy'] ) ? __( 'Another sync is still running. Give it a few minutes, then check the log below.', 'comms-church-pco-tec' ) : sprintf(
                 __( 'Sync complete — %d created, %d updated, %d deleted, %d errors.', 'comms-church-pco-tec' ),
                 $stats['created'], $stats['updated'], $stats['deleted'], $stats['errors']
             );
-            set_transient( 'cctec_admin_notice', [ 'type' => $stats['errors'] ? 'warning' : 'success', 'msg' => $msg ], 60 );
+            set_transient( 'cctec_admin_notice', [ 'type' => $stats['errors'] || ! empty( $stats['busy'] ) ? 'warning' : 'success', 'msg' => $msg ], 60 );
         }
 
         if ( $action === 'clear_cache' ) {
@@ -596,7 +596,7 @@ class CCTEC_Admin {
         $done = ( new CCTEC_Sync() )->repull( $post_id );
         set_transient( 'cctec_admin_notice', $done
             ? [ 'type' => 'success', 'msg' => __( 'This event now matches Planning Center.', 'comms-church-pco-tec' ) ]
-            : [ 'type' => 'warning', 'msg' => __( 'Planning Center didn\'t send this event, so your version is unchanged. The event may be over or no longer listed there, or Planning Center may be unreachable.', 'comms-church-pco-tec' ) ], 60 );
+            : [ 'type' => 'warning', 'msg' => __( 'Planning Center didn\'t send this event, so your version is unchanged. The event may be over or no longer listed there, Planning Center may be unreachable, or another sync may be running.', 'comms-church-pco-tec' ) ], 60 );
         wp_safe_redirect( get_edit_post_link( $post_id, 'raw' ) ?: admin_url( 'edit.php?post_type=tribe_events' ) );
         exit;
     }
