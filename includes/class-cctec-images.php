@@ -7,8 +7,8 @@
  * Flow
  * ─────
  * After a successful upsert, CCTEC_Sync calls CCTEC_Images::maybe_sideload().
- * That method compares the incoming URL against _pco_image_url meta, leaving out
- * anything after the "?": a signed link can change there while the photo doesn't.
+ * That method compares the photo in the incoming URL (see source()) with the one in
+ * _pco_image_url meta: a signed link changes with time while the photo doesn't.
  * If it's the same, it returns immediately — no HTTP request, no write. If it has
  * changed, it downloads the photo, sets the featured image, and records the new
  * URL. The old attachment (if we created it and no other event uses it) is deleted
@@ -50,8 +50,8 @@ class CCTEC_Images {
             return false;
         }
 
-        $source = strtok( $image_url, '?' );
-        if ( ! $force && strtok( (string) get_post_meta( $post_id, '_pco_image_url', true ), '?' ) === $source ) return false;
+        $source = self::source( $image_url );
+        if ( ! $force && self::source( (string) get_post_meta( $post_id, '_pco_image_url', true ) ) === $source ) return false;
 
         // A photo someone chose here, on an event that never had one from Planning Center.
         if ( ! $force && has_post_thumbnail( $post_id ) && ! metadata_exists( 'post', $post_id, '_pco_image_url' ) ) return false;
@@ -66,6 +66,16 @@ class CCTEC_Images {
         // Now it's safe to remove the old attachment we created.
         if ( $old_id && $old_id !== $new_id ) self::delete_unused( $old_id );
         return true;
+    }
+
+    /**
+     * Which photo a link is for, whatever its signature and expiry date. Planning Center serves
+     * every photo from one address (/v1/transform?…&key=uploads/…), so there the key tells them apart.
+     */
+    private static function source( string $image_url ): string {
+        wp_parse_str( (string) wp_parse_url( $image_url, PHP_URL_QUERY ), $query );
+        $key = $query['key'] ?? '';
+        return strtok( $image_url, '?' ) . ( is_string( $key ) && '' !== $key ? '?key=' . rawurlencode( $key ) : '' );
     }
 
     /** A photo already downloaded for another date or event. */
@@ -94,7 +104,7 @@ class CCTEC_Images {
         if ( ! is_wp_error( $file ) ) {
             $types = [ 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp' ];
             $ext   = $types[ (string) wp_get_image_mime( $file ) ] ?? '';
-            $name  = sanitize_file_name( pathinfo( (string) wp_parse_url( $source, PHP_URL_PATH ), PATHINFO_FILENAME ) ) ?: 'event';
+            $name  = sanitize_file_name( sanitize_title( $title ) ) ?: 'event';
             $id    = $ext
                 ? media_handle_sideload( [ 'name' => "{$name}.{$ext}", 'tmp_name' => $file ], $post_id, $title )
                 : new WP_Error( 'cctec_not_an_image', 'not a picture WordPress can use' );
