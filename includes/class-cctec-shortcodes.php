@@ -166,7 +166,7 @@ class CCTEC_Shortcodes {
         if ( $atts['show_price'] !== 'false' && $min_price !== '' && $min_price !== null ) {
             $min = (float) $min_price;
             $max = (float) $max_price;
-            if ( $min === 0.0 ) {
+            if ( $min === 0.0 && $max === 0.0 ) {
                 $price_html = '<span class="cctec-price-free">'
                     . esc_html__( 'Free', 'comms-church-pco-tec' ) . '</span>';
             } elseif ( $max && $max > $min ) {
@@ -296,8 +296,9 @@ class CCTEC_Shortcodes {
     }
 
     private function format_date( string $start, string $end, bool $all_day ): string {
-        $s = strtotime( $start );
-        $e = $end ? strtotime( $end ) : null;
+        // TEC stores site-local time, and wp_date() below shows site-local time.
+        $s = date_create( $start, wp_timezone() )->getTimestamp();
+        $e = $end ? date_create( $end, wp_timezone() )->getTimestamp() : null;
 
         if ( $all_day ) {
             if ( $e && wp_date( 'Y-m-d', $s ) !== wp_date( 'Y-m-d', $e ) ) {

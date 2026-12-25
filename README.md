@@ -10,10 +10,14 @@ This plugin is free so churches can spend less on their websites. If you use it 
 
 - Pulls all upcoming event instances from PCO Calendar v2 on a configurable schedule (hourly by default via WP-Cron)
 - Creates, updates, or trashes TEC event posts to match PCO — PCO is the source of truth
-- Creates TEC Venues from PCO Locations (matched by PCO ID, so they're never duplicated)
+- Creates TEC Venues, with their addresses, from the place on each PCO event or signup (remembered, so they're never duplicated)
+- Brings each event's photo across; every date of a repeating event shares one copy
+- Marks canceled dates "Canceled", as Church Center does, and takes off their register button
 - Optionally matches each calendar event to a PCO Signup of the same name and stores the registration URL, ticket types, and price range as post meta
 - Detects unchanged events (via `updated_at`) so unchanged events don't get re-written on every pass
 - **Conflict strategy** — choose "PCO wins" (always overwrite) or "Manual wins" (keep events edited in WordPress, with a button on each one to go back to PCO's version)
+- Keeps register links and prices as they were when Registrations doesn't answer, and tries again next time
+- Runs one sync at a time, and waits when Planning Center says it's being asked too often
 - Full sync log visible in WP Admin, rolling 200 lines
 
 ## Requirements
@@ -72,7 +76,13 @@ An event counts as edited when anyone saves it in WordPress after the last sync 
 
 - **PCO wins:** edits last until the event next changes in Planning Center.
 - **Manual wins:** the event stops following Planning Center. If it later changes there, the box says so. An edited event that's removed from Planning Center still goes to the Trash.
+- **Photos and venues chosen in WordPress:** on an event the sync never gave one, yours stays.
+- **Updating to this version** rewrites each event once, to add all-day marks, places and photos that earlier versions missed. Events someone has edited are left until they next change in Planning Center.
 - **Use Planning Center's Version** (in the box) replaces that one event, including its image, and it follows Planning Center again. **Force Full Re-sync** in the settings does this for every event.
+
+## Calendar fields it reads
+
+Checked against Planning Center's API documentation and a live account's field names, Dec 2026: `all_day_event`, `canceled`, `location` (one line of text; Calendar has no Location resource), `name` (one date can have its own) and `published_starts_at` / `published_ends_at` (the public times, without setup) on the event instance; `name`, `description`, `image_url`, `registration_url`, `visible_in_church_center` and `link_only` on its event.
 
 ## What reaches the public website
 
@@ -97,6 +107,9 @@ Synced events are public posts, so the plugin publishes only what the church alr
 | `_pco_min_price` | Lowest ticket price in dollars (if matched) |
 | `_pco_max_price` | Highest ticket price (if matched) |
 | `_pco_ticket_types` | JSON array of `{name, price, capacity}` objects |
+| `_pco_canceled` | 1 while PCO says this date is canceled |
+| `_pco_venue_id` | The venue the last sync gave the event |
+| `_pco_prices_due` | 1 when prices couldn't be read; the next sync tries again |
 | `_pco_held` | Fingerprint of a newer PCO version that Manual wins kept off an edited event |
 
 ## Repo Structure
