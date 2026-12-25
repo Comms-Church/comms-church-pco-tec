@@ -650,3 +650,9 @@ test('an event card or button disappears when its event is hidden', async ({ req
     publish: [true, true], draft: hidden, private: hidden, trash: hidden, password: hidden,
   });
 });
+
+test('each event gets its own photo, and a re-signed link is still the same photo', async ({ request }) => {
+  expect(await (await request.get('/?smoke_photos=1')).json()).toEqual({
+    own: true, shared: true, downloads: 2, resigned: false, changed: true,
+  });
+});
